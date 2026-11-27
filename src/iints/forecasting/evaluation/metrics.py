@@ -140,13 +140,22 @@ def compare_models_by_subject(
     seed: int = 42,
 ) -> Dict[str, Any]:
     """Paired per-subject comparison (`candidate - reference`) with small-N exact statistics."""
-    ref_df = reference_eval["per_subject"][["subject_id", "mae", "rmse"]].rename(
-        columns={"mae": "ref_mae", "rmse": "ref_rmse"}
+    ref_df = reference_eval["per_subject"][["subject_id", "n_samples", "mae", "rmse"]].rename(
+        columns={"n_samples": "ref_n", "mae": "ref_mae", "rmse": "ref_rmse"}
     )
-    cand_df = candidate_eval["per_subject"][["subject_id", "mae", "rmse"]].rename(
-        columns={"mae": "cand_mae", "rmse": "cand_rmse"}
+    cand_df = candidate_eval["per_subject"][["subject_id", "n_samples", "mae", "rmse"]].rename(
+        columns={"n_samples": "cand_n", "mae": "cand_mae", "rmse": "cand_rmse"}
     )
-    merged = ref_df.merge(cand_df, on="subject_id", how="inner")
+    if set(ref_df["subject_id"].tolist()) != set(cand_df["subject_id"].tolist()):
+        raise ValueError(
+            "Paired subject comparison requires identical subject cohorts in reference_eval and candidate_eval."
+        )
+    merged = ref_df.merge(cand_df, on="subject_id", how="inner").sort_values("subject_id").reset_index(drop=True)
+    if not (merged["ref_n"] == merged["cand_n"]).all():
+        raise ValueError(
+            "Paired subject comparison requires identical per-subject test window counts (ref_n != cand_n)."
+        )
+    merged = merged.rename(columns={"ref_n": "n_samples"}).drop(columns=["cand_n"])
     deltas = (merged["cand_mae"] - merged["ref_mae"]).to_numpy(dtype=float)
     n_subj = int(len(deltas))
 
@@ -213,6 +222,11 @@ def run_phase2_baseline_benchmark(
     seed: int = 42,
 ) -> Dict[str, Any]:
     """Run the complete Phase 1–2 pipeline: Import -> Audit -> Embargo Windows -> Baselines -> Register -> Report."""
+    if config is not None and config.dataset != dataset:
+        raise ValueError(
+            f"Config dataset '{config.dataset}' conflicts with requested dataset='{dataset}'. "
+            "Never mix dataset provenance labels."
+        )
     cfg = config or ForecastingExperimentConfig(dataset=dataset)  # type: ignore[arg-type]
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)

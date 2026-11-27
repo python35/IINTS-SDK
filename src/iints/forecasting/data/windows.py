@@ -87,10 +87,14 @@ def _extract_stream_windows(
 ) -> SplitWindows:
     """Extract contiguous windows from ``stream_df``, rejecting any window containing an invalid row."""
     L = spec.input_length
-    # Keep rows with valid timestamps in chronological order (dropping exact duplicate timestamps)
+    # Keep rows with valid timestamps in chronological order (dropping secondary duplicate-timestamp rows;
+    # if duplicate timestamps had conflicting values, the retained primary row has is_valid=False so any
+    # window touching that timestamp is rejected via bad_rows_prefix).
+    is_secondary_dup = stream_df["validity_flags"].astype(str).apply(
+        lambda s: "duplicate_timestamp" in s.split("+")
+    )
     ordered = (
-        stream_df[stream_df["timestamp"].notna()]
-        .loc[~stream_df["validity_flags"].astype(str).str.contains("duplicate_timestamp")]
+        stream_df[stream_df["timestamp"].notna() & ~is_secondary_dup]
         .sort_values("timestamp")
         .reset_index(drop=True)
     )
@@ -105,7 +109,7 @@ def _extract_stream_windows(
     min_step = spec.sample_interval_minutes - spec.step_tolerance_minutes
     max_step = spec.sample_interval_minutes + spec.step_tolerance_minutes
     expected_span = spec.elapsed_span_minutes
-    span_tol = max(2.5, spec.step_tolerance_minutes * 2.5)
+    span_tol = float(spec.max_span_drift_minutes)
 
     step_diffs = np.diff(t_min)
     step_ok = (step_diffs >= min_step) & (step_diffs <= max_step)
@@ -130,18 +134,19 @@ def _extract_stream_windows(
         if bad_steps_prefix[i] - bad_steps_prefix[start_i] > 0:
             continue
         span = t_min[i] - t_min[start_i]
-        if abs(span - expected_span) > span_tol:
+        if abs(span - expected_span) > span_tol + 1e-9:
             continue
 
         desired_target_min = t_min[i] + h_min
-        idx = int(np.searchsorted(t_min, desired_target_min))
+        lo = max(i + 1, int(np.searchsorted(t_min, desired_target_min - t_tol - 1e-9, side="left")))
+        hi = int(np.searchsorted(t_min, desired_target_min + t_tol + 1e-9, side="right"))
         best_r = -1
         best_err = t_tol + 1.0
-        for cand in range(max(i + 1, idx - 3), min(n, idx + 4)):
+        for cand in range(lo, hi):
             if not row_valid[cand]:
                 continue
             err = abs(t_min[cand] - desired_target_min)
-            if err <= t_tol and err < best_err:
+            if err <= t_tol + 1e-9 and err < best_err:
                 best_err = err
                 best_r = cand
         if best_r < 0:

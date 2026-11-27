@@ -100,6 +100,7 @@ class WindowSpec(BaseModel):
     prediction_horizon_minutes: int = Field(default=30, ge=5, le=180)
     sample_interval_minutes: float = Field(default=5.0, gt=0.5, le=15.0)
     step_tolerance_minutes: float = Field(default=1.5, gt=0.1, le=4.0)
+    max_span_drift_minutes: float = Field(default=4.0, gt=0.5, le=15.0)
     target_tolerance_minutes: float = Field(default=2.5, gt=0.1, le=5.0)
     validation_fraction: float = Field(default=0.20, gt=0.05, lt=0.50)
 

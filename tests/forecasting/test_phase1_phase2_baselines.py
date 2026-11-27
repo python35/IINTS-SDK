@@ -27,11 +27,13 @@ import pytest
 
 from iints.forecasting import (
     DataLeakageError,
+    ForecastingExperimentConfig,
     ForecastingModelRegistry,
     PersistencePredictor,
     RidgeCGMPredictor,
     WindowSpec,
     build_partitioned_windows,
+    compare_models_by_subject,
     evaluate_predictions,
     load_ohiot1dm_dataset,
     run_phase2_baseline_benchmark,
@@ -273,3 +275,195 @@ def test_virtual_pipeline_synthetic_labeling_and_exact_repeatability(tmp_path: P
     pd.testing.assert_frame_equal(run1["pooled_summary"], run2["pooled_summary"])
     report_md = run1["report_path"].read_text(encoding="utf-8")
     assert "SYNTHETIC SOFTWARE VALIDATION ONLY" in report_md
+
+
+def test_adversarial_conflicting_duplicate_timestamps_rejected(tmp_path: Path) -> None:
+    """Two contradictory glucose values at the exact same timestamp must invalidate both rows
+    and reject any window whose input or target touches that timestamp."""
+    t0 = datetime(2022, 3, 10, 8, 0, 0)
+    train_ev: list[tuple[str, str]] = []
+    ambiguous_dt = t0 + timedelta(minutes=5 * 14)
+    for k in range(35):
+        dt = t0 + timedelta(minutes=5 * k)
+        ts = dt.strftime("%d-%m-%Y %H:%M:%S")
+        if k == 14:
+            train_ev.append((ts, "115"))
+            train_ev.append((ts, "245"))  # Conflicting value at identical timestamp!
+        else:
+            train_ev.append((ts, "130"))
+
+    test_ev = [((t0 + timedelta(days=1, minutes=5 * k)).strftime("%d-%m-%Y %H:%M:%S"), "135") for k in range(25)]
+    _write_mock_ohio_xml(tmp_path / "588-ws-training.xml", "588", train_ev)
+    _write_mock_ohio_xml(tmp_path / "588-ws-testing.xml", "588", test_ev)
+
+    canonical, report = load_ohiot1dm_dataset(tmp_path)
+    assert report.total_duplicates_flagged == 1
+    conflict_rows = canonical[canonical["timestamp"] == pd.Timestamp(ambiguous_dt)]
+    assert len(conflict_rows) == 2
+    assert (~conflict_rows["is_valid"]).all()
+    assert conflict_rows["validity_flags"].str.contains("conflicting_timestamp_values").all()
+
+    part = build_partitioned_windows(canonical, WindowSpec())
+    amb_np = np.datetime64(ambiguous_dt)
+    for split in (part.train_fit, part.val):
+        for w_s, o_t, t_t in zip(split.window_start_ts, split.origin_ts, split.target_ts):
+            assert not (w_s <= amb_np <= o_t), "Conflicting duplicate timestamp leaked into input window!"
+            assert t_t != amb_np, "Conflicting duplicate timestamp leaked into forecast target!"
+
+
+def test_adversarial_target_column_leakage_and_nan_validation_guards() -> None:
+    """Ensure baselines cannot accidentally read an appended target column or silently
+    collapse to zero weights when NaN/Inf enters training or validation arrays."""
+    rng = np.random.default_rng(123)
+    X_tr = rng.normal(140.0, 20.0, size=(60, 12))
+    y_tr = X_tr[:, -1] + 8.0
+    X_va = rng.normal(140.0, 20.0, size=(20, 12))
+    y_va = X_va[:, -1] + 8.0
+    X_te = rng.normal(140.0, 20.0, size=(15, 12))
+    y_te = X_te[:, -1] + 25.0
+
+    pers = PersistencePredictor().fit(X_tr, y_tr)
+    ridge = RidgeCGMPredictor(alpha_grid=(0.1, 1.0, 10.0)).fit(X_tr, y_tr, X_va, y_va)
+
+    # Accidental [X_test | y_test] 13-column array must be rejected by BOTH baselines!
+    leaked_input = np.column_stack([X_te, y_te])
+    with pytest.raises(ValueError, match="expected input_length=12"):
+        pers.predict(leaked_input)
+    with pytest.raises(ValueError, match="width 12"):
+        ridge.predict(leaked_input)
+
+    # Non-finite values in historical step X[:, 0] must be rejected even if X[:, -1] is finite
+    X_nan_start = X_te.copy()
+    X_nan_start[0, 0] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        pers.predict(X_nan_start)
+    with pytest.raises(ValueError, match="non-finite"):
+        ridge.predict(X_nan_start)
+
+    # NaN in y_train, X_val, or y_val must raise ValueError instead of silent 0.0-weight collapse
+    y_tr_bad = y_tr.copy()
+    y_tr_bad[3] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        RidgeCGMPredictor().fit(X_tr, y_tr_bad, X_va, y_va)
+
+    y_va_bad = y_va.copy()
+    y_va_bad[2] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        RidgeCGMPredictor().fit(X_tr, y_tr, X_va, y_va_bad)
+
+
+def test_adversarial_dense_invalid_rows_near_target_and_future_sensor_isolation() -> None:
+    """Verify exact searchsorted target matching across >=5 invalid burst rows and prove
+    mutating future post-origin observations never alters extracted input windows."""
+    t0 = pd.Timestamp("2026-02-01 00:00:00")
+    rows = []
+    for k in range(30):
+        rows.append(
+            {
+                "subject_id": "subj_1",
+                "timestamp": t0 + pd.to_timedelta(5 * k, unit="m"),
+                "glucose_mgdl": 110.0 + k,
+                "source_split": "test",
+                "is_valid": True,
+                "validity_flags": "ok",
+                "dt_prev_min": 5.0 if k > 0 else np.nan,
+                "source_provenance": "unit",
+            }
+        )
+    # Insert 6 invalid OOB burst rows inside [t_11 + 28m, t_11 + 29.8m] right before k=17 (t=85m)
+    for b in range(6):
+        rows.append(
+            {
+                "subject_id": "subj_1",
+                "timestamp": t0 + pd.to_timedelta(83.0 + 0.3 * b, unit="m"),
+                "glucose_mgdl": 999.0,
+                "source_split": "test",
+                "is_valid": False,
+                "validity_flags": "out_of_bounds",
+                "dt_prev_min": np.nan,
+                "source_provenance": "unit",
+            }
+        )
+    df_clean = pd.DataFrame(rows)
+    part_clean = build_partitioned_windows(df_clean, WindowSpec())
+    # First window has origin k=11 (t=55m) and valid target at k=17 (t=85m, value=127.0)
+    assert len(part_clean.test) >= 1
+    assert part_clean.test.origin_ts[0] == np.datetime64(t0 + pd.to_timedelta(55, unit="m"))
+    assert part_clean.test.y[0] == pytest.approx(127.0)
+
+    # Poison all future glucose readings strictly after t=55m (except k=17) and verify X[0] is untouched
+    df_future_mut = df_clean.copy()
+    after_origin = (df_future_mut["timestamp"] > (t0 + pd.to_timedelta(55, unit="m"))) & (
+        df_future_mut["timestamp"] != (t0 + pd.to_timedelta(85, unit="m"))
+    )
+    df_future_mut.loc[after_origin, "glucose_mgdl"] = 580.0
+    part_mut = build_partitioned_windows(df_future_mut, WindowSpec())
+    np.testing.assert_array_equal(part_clean.test.X[0], part_mut.test.X[0])
+
+
+def test_adversarial_legacy_ohio_csv_stubs_rejected_and_cohort_alignment_guarded(tmp_path: Path) -> None:
+    """Ensure unverified legacy CSV snippets in `data_packs/public/ohio_t1dm` are rejected
+    by `load_ohiot1dm_dataset`, config/dataset mismatches fail, and mismatched subject comparisons fail."""
+    repo_root = Path(__file__).resolve().parents[2]
+    legacy_stub_dir = repo_root / "data_packs" / "public" / "ohio_t1dm"
+    if legacy_stub_dir.exists():
+        with pytest.raises(FileNotFoundError, match="No OhioT1DM .xml files found"):
+            load_ohiot1dm_dataset(legacy_stub_dir)
+
+    with pytest.raises(ValueError, match="conflicts with requested dataset"):
+        run_phase2_baseline_benchmark(
+            dataset="iints_virtual",
+            output_dir=tmp_path / "bad_cfg",
+            config=ForecastingExperimentConfig(dataset="ohiot1dm"),
+            virtual_subjects=4,
+        )
+
+    # Cohort mismatch guard in compare_models_by_subject
+    ref_eval = {
+        "model_id": "m_ref",
+        "per_subject": pd.DataFrame(
+            {"subject_id": ["s1", "s2"], "n_samples": [50, 50], "mae": [14.0, 15.0], "rmse": [18.0, 19.0]}
+        ),
+    }
+    cand_missing_subj = {
+        "model_id": "m_cand",
+        "per_subject": pd.DataFrame(
+            {"subject_id": ["s1"], "n_samples": [50], "mae": [12.0], "rmse": [16.0]}
+        ),
+    }
+    with pytest.raises(ValueError, match="identical subject cohorts"):
+        compare_models_by_subject(ref_eval, cand_missing_subj)
+
+
+def test_cli_validate_data_and_evaluate_baselines_commands(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+    from iints.cli.forecasting_cli import app as forecasting_app
+
+    runner = CliRunner()
+    r_val = runner.invoke(
+        forecasting_app,
+        ["validate-data", "--dataset", "iints_virtual", "--virtual-subjects", "3", "--seed", "42"],
+    )
+    assert r_val.exit_code == 0, r_val.output
+    assert "synthetic=True" in r_val.output
+
+    out_dir = tmp_path / "cli_phase2"
+    r_eval = runner.invoke(
+        forecasting_app,
+        [
+            "evaluate-baselines",
+            "--dataset",
+            "iints_virtual",
+            "--virtual-subjects",
+            "3",
+            "--seed",
+            "42",
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+    assert r_eval.exit_code == 0, r_eval.output
+    assert (out_dir / "BASELINE_EVALUATION_REPORT.md").exists()
+    assert (out_dir / "experiment_config.json").exists()
+    assert (out_dir / "provenance_manifest.json").exists()
+    assert (out_dir / "model_registry" / "registry_index.json").exists()

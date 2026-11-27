@@ -42,8 +42,10 @@ data_packs/*.parquet
 data_packs/ohio_merged.parquet
 # Processed training artifacts
 data_packs/**/processed/
-# Trained model outputs
-models/
+# Trained model outputs (root-only; never ignore src/**/models/ Python packages)
+/models/
+!src/iints/forecasting/models/
+!src/iints/forecasting/models/**
 
 # Private/gated diabetes datasets. Keep raw data local; never commit these.
 OhioT1DM-volledig/
@@ -101,6 +103,7 @@ venv/
 .venv_test/
 .venv-stress/
 .pytest_tmp/
+.pytest_gate_tmp/
 
 # Documentation Build Output
 docssphinx/_build/

@@ -151,11 +151,22 @@ def _finalize_canonical_stream(raw_df: pd.DataFrame, *, dayfirst_ohio: bool = Fa
         ts_series = g["timestamp"]
         gluc = g["glucose_mgdl"].to_numpy(dtype=float)
         dup_mask = ts_series.notna() & ts_series.duplicated(keep="first")
+        any_dup_mask = ts_series.notna() & ts_series.duplicated(keep=False)
         missing_ts = ts_series.isna().to_numpy(dtype=bool)
         missing_val = ~np.isfinite(gluc)
         oob_val = np.isfinite(gluc) & ((gluc < MIN_VALID_GLUCOSE_MGDL) | (gluc > MAX_VALID_GLUCOSE_MGDL))
 
-        is_valid = ~(dup_mask.to_numpy(dtype=bool) | missing_ts | missing_val | oob_val)
+        # Detect conflicting duplicate timestamps (same timestamp, different or invalid values)
+        conflict_dup = np.zeros(len(g), dtype=bool)
+        if any_dup_mask.any():
+            dup_indices = np.flatnonzero(any_dup_mask.to_numpy(dtype=bool))
+            for _, idx_grp in g.iloc[dup_indices].groupby("timestamp", sort=False).groups.items():
+                pos = np.asarray(list(idx_grp), dtype=int)
+                vals_at_ts = gluc[pos]
+                if not np.all(np.isfinite(vals_at_ts)) or (np.max(vals_at_ts) - np.min(vals_at_ts) > 1e-6):
+                    conflict_dup[pos] = True
+
+        is_valid = ~(dup_mask.to_numpy(dtype=bool) | conflict_dup | missing_ts | missing_val | oob_val)
 
         # Compute dt_prev_min strictly between consecutive VALID observations (no interpolation!)
         dt_prev = np.full(len(g), np.nan, dtype=float)
@@ -174,6 +185,8 @@ def _finalize_canonical_stream(raw_df: pd.DataFrame, *, dayfirst_ohio: bool = Fa
                 row_flags.append("invalid_timestamp")
             if dup_mask.iloc[idx]:
                 row_flags.append("duplicate_timestamp")
+            if conflict_dup[idx]:
+                row_flags.append("conflicting_timestamp_values")
             if missing_val[idx]:
                 row_flags.append("missing_value")
             if oob_val[idx]:
@@ -359,9 +372,9 @@ def audit_canonical_dataset(
     summaries: List[SubjectQualitySummary] = []
     for (subj, split), grp in canonical.groupby(["subject_id", "source_split"], sort=True):
         flags = grp["validity_flags"].astype(str)
-        dups = int(flags.str.contains("duplicate_timestamp").sum())
-        oob = int(flags.str.contains("out_of_bounds").sum())
-        miss = int(flags.str.contains("missing_value").sum())
+        dups = int(flags.apply(lambda s: "duplicate_timestamp" in s.split("+")).sum())
+        oob = int(flags.apply(lambda s: "out_of_bounds" in s.split("+")).sum())
+        miss = int(flags.apply(lambda s: "missing_value" in s.split("+")).sum())
         dt = grp.loc[grp["is_valid"], "dt_prev_min"].dropna().to_numpy(dtype=float)
         gaps = int(np.sum(dt > GAP_THRESHOLD_MINUTES)) if dt.size else 0
         max_gap = float(np.max(dt)) if dt.size else 0.0
