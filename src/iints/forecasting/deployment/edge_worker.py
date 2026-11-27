@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 import numpy as np
 from pydantic import BaseModel, Field
 
@@ -155,6 +155,7 @@ def benchmark_edge_inference(
     sample_windows: Optional[np.ndarray] = None,
     n_warmup: int = 50,
     n_runs: int = 500,
+    idle_power_mw: Optional[float] = None,
     output_json_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Measure batch-size-1 latency (P50/P95/P99), throughput, Peak RSS, and Jetson telemetry."""
@@ -200,6 +201,11 @@ def benchmark_edge_inference(
         if mean_power_mw is not None
         else None
     )
+    dynamic_energy_mj = (
+        round(max(0.0, float(mean_power_mw) - float(idle_power_mw)) * (median_ms / 1000.0), 4)
+        if (mean_power_mw is not None and idle_power_mw is not None)
+        else None
+    )
 
     hw_info = collect_jetson_hardware_info()
     report = {
@@ -207,6 +213,8 @@ def benchmark_edge_inference(
         "model_id": artifact.model_id,
         "architecture": artifact.architecture,
         "runtime": artifact.active_runtime,
+        "input_length": artifact.input_length,
+        "prediction_horizon_minutes": artifact.prediction_horizon_minutes,
         "batch_size": 1,
         "n_warmup": int(n_warmup),
         "n_runs": int(n_runs),
@@ -217,6 +225,7 @@ def benchmark_edge_inference(
         "throughput_preds_per_sec": round(throughput, 2),
         "peak_ram_mb": None if np.isnan(peak_ram_mb) else round(float(peak_ram_mb), 2),
         "energy_per_prediction_mj": energy_per_pred_mj,
+        "dynamic_energy_per_prediction_mj": dynamic_energy_mj,
         "telemetry": tegra_summary,
         "hardware": hw_info,
     }
@@ -250,6 +259,8 @@ def create_jetson_worker_app(bundle_path: Union[str, Path]) -> FastAPI:
             "model_id": artifact.model_id,
             "architecture": artifact.architecture,
             "runtime": artifact.active_runtime,
+            "input_length": artifact.input_length,
+            "prediction_horizon_minutes": artifact.prediction_horizon_minutes,
             "peak_ram_mb": None if np.isnan(rss) else round(float(rss), 2),
             "hardware": collect_jetson_hardware_info(),
             "clinical_use": False,
@@ -257,7 +268,29 @@ def create_jetson_worker_app(bundle_path: Union[str, Path]) -> FastAPI:
 
     @worker.post("/predict")
     def post_predict(req: EdgePredictRequest) -> Dict[str, Any]:
+        if len(req.cgm_window_mgdl) != artifact.input_length:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"cgm_window_mgdl length must equal model input_length={artifact.input_length}, "
+                    f"got {len(req.cgm_window_mgdl)}."
+                ),
+            )
+        if req.prediction_horizon_minutes != artifact.prediction_horizon_minutes:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Model '{artifact.model_id}' is trained solely for "
+                    f"prediction_horizon_minutes={artifact.prediction_horizon_minutes}, "
+                    f"got {req.prediction_horizon_minutes}."
+                ),
+            )
         w = np.asarray(req.cgm_window_mgdl, dtype=np.float64)[None, :]
+        if not np.all(np.isfinite(w)) or np.any((w < 20.0) | (w > 600.0)):
+            raise HTTPException(
+                status_code=422,
+                detail="All cgm_window_mgdl values must be finite physiological readings in [20.0, 600.0] mg/dL.",
+            )
         t0 = time.perf_counter_ns()
         pred = float(artifact.predict_batch(w)[0])
         lat_ms = (time.perf_counter_ns() - t0) / 1e6
@@ -265,7 +298,7 @@ def create_jetson_worker_app(bundle_path: Union[str, Path]) -> FastAPI:
         rec = PredictionRecord(
             model_id=artifact.model_id,
             timestamp=req.timestamp,
-            prediction_horizon_minutes=req.prediction_horizon_minutes,
+            prediction_horizon_minutes=artifact.prediction_horizon_minutes,
             predicted_glucose_mgdl=round(pred, 2),
             input_quality=qual,  # type: ignore[arg-type]
             source="research_model",

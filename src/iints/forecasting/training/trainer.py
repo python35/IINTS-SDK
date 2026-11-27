@@ -26,6 +26,7 @@ from iints.forecasting.models.ridge import RidgeCGMPredictor
 from iints.forecasting.models.tcn import TCNGlucosePredictor
 from iints.forecasting.schemas import DataQualityReport
 from iints.forecasting.training.registry import ForecastingModelRegistry
+from iints.research.statistics import holm_bonferroni
 from iints.sdk2.reproducibility import sha256_json
 
 __all__ = ["NeuralTrainingConfig", "train_and_compare_all_models"]
@@ -166,8 +167,10 @@ def train_and_compare_all_models(
         assert best_seed_model is not None
         # Register canonical best-validation-seed model for single-model Jetson/ONNX export!
         canonical_id = f"iints-{arch}-glucose-v1"
+        selected_seed = int(getattr(best_seed_model, "seed", cfg.seeds[0]))
         best_seed_model.model_id = canonical_id
         trained_models[canonical_id] = best_seed_model
+        finite_val_maes = [v for v in seed_val_maes if np.isfinite(v)]
         registry.register(
             best_seed_model,
             dataset_id=quality.dataset_id,
@@ -178,8 +181,14 @@ def train_and_compare_all_models(
             elapsed_input_span_minutes=wspec.elapsed_span_minutes,
             horizon_minutes=wspec.prediction_horizon_minutes,
             training_config={
-                "seeds_evaluated": list(cfg.seeds),
+                "seeds_evaluated": [int(s) for s in cfg.seeds],
+                "selected_seed": selected_seed,
                 "selected_by": "lowest_validation_mae",
+                "active_backend": getattr(best_seed_model, "active_backend", "unknown"),
+                "val_mae_seed_mean": float(np.mean(finite_val_maes)) if finite_val_maes else None,
+                "val_mae_seed_std": float(np.std(finite_val_maes)) if len(finite_val_maes) > 1 else 0.0,
+                "test_mae_seed_mean": float(np.mean(seed_test_maes)),
+                "test_mae_seed_std": float(np.std(seed_test_maes)) if len(seed_test_maes) > 1 else 0.0,
                 "learning_rate": cfg.learning_rate,
                 "batch_size": cfg.batch_size,
                 "max_epochs": cfg.max_epochs,
@@ -189,17 +198,18 @@ def train_and_compare_all_models(
             test_metrics_available=True,
         )
 
-        # Evaluate BOTH the validation-selected single checkpoint AND the 5-seed mean prediction
+        # Evaluate BOTH the validation-selected single checkpoint AND the K-seed mean prediction
         evaluations[canonical_id] = evaluate_predictions(
             te_split,
             best_seed_model.predict(te_split.X),
             model_id=canonical_id,
         )
+        ensemble_id = f"{canonical_id}-{len(cfg.seeds)}seed-mean"
         mean_pred_across_seeds = np.mean(np.vstack(seed_test_preds), axis=0)
-        evaluations[f"{canonical_id}-5seed-mean"] = evaluate_predictions(
+        evaluations[ensemble_id] = evaluate_predictions(
             te_split,
             mean_pred_across_seeds,
-            model_id=f"{canonical_id}-5seed-mean",
+            model_id=ensemble_id,
         )
 
     seed_df = pd.DataFrame(seed_sensitivity_rows)
@@ -215,6 +225,37 @@ def train_and_compare_all_models(
         for mid, ev in evaluations.items()
         if mid not in (pers.model_id, ridge.model_id)
     }
+
+    def _comp_df(comp_map: Dict[str, Dict[str, Any]]) -> pd.DataFrame:
+        rows = [
+            {
+                "reference_model": c["reference_model"],
+                "candidate_model": c["candidate_model"],
+                "n_subjects": c["n_subjects"],
+                "mean_delta_mae": c["mean_delta_mae"],
+                "ci95_delta_low": c["ci95_delta_low"],
+                "ci95_delta_high": c["ci95_delta_high"],
+                "median_delta_mae": c["median_delta_mae"],
+                "iqr_delta_mae": c["iqr_delta_mae"],
+                "subjects_improved": c["subjects_improved"],
+                "wilcoxon_p_raw": c["wilcoxon_p_value"],
+            }
+            for c in comp_map.values()
+        ]
+        df_c = pd.DataFrame(rows)
+        if not df_c.empty:
+            df_c["p_holm_bonferroni"] = holm_bonferroni(df_c["wilcoxon_p_raw"].tolist())
+        return df_c
+
+    vs_pers_df = _comp_df(comparisons_vs_persistence)
+    vs_ridge_df = _comp_df(comparisons_vs_ridge)
+    vs_pers_df.to_csv(out_root / "vs_persistence_paired.csv", index=False)
+    vs_ridge_df.to_csv(out_root / "vs_ridge_paired.csv", index=False)
+
+    by_range_df = pd.concat([ev["by_glycemic_range"] for ev in evaluations.values()], ignore_index=True)
+    by_rate_df = pd.concat([ev["by_rate_regime"] for ev in evaluations.values()], ignore_index=True)
+    by_range_df.to_csv(out_root / "all_models_by_glycemic_range.csv", index=False)
+    by_rate_df.to_csv(out_root / "all_models_by_rate_regime.csv", index=False)
 
     summary_rows = [
         {
@@ -246,8 +287,12 @@ def train_and_compare_all_models(
         "models": trained_models,
         "evaluations": evaluations,
         "summary_table": summary_df,
+        "by_glycemic_range": by_range_df,
+        "by_rate_regime": by_rate_df,
         "seed_sensitivity": seed_df,
         "vs_persistence": comparisons_vs_persistence,
         "vs_ridge": comparisons_vs_ridge,
+        "vs_persistence_table": vs_pers_df,
+        "vs_ridge_table": vs_ridge_df,
         "registry": registry,
     }

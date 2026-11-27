@@ -67,6 +67,8 @@ class EdgeInferenceArtifact:
         self.model_id = str(bundle_payload["model_id"])
         self.architecture = str(bundle_payload["architecture"])
         self.input_length = int(bundle_payload["input_length"])
+        self.n_channels = int(bundle_payload.get("n_channels", 1))
+        self.prediction_horizon_minutes = int(bundle_payload.get("prediction_horizon_minutes", 30))
         self.onnx_path = onnx_path
         self.ort_session: Any = None
         self.active_runtime = "numpy_edge_fp32"
@@ -116,9 +118,24 @@ class EdgeInferenceArtifact:
         return np.concatenate(feats, axis=2)
 
     def predict_batch(self, x_2d_or_3d: np.ndarray) -> np.ndarray:
-        arr = np.asarray(x_2d_or_3d, dtype=np.float32 if self.ort_session is not None else np.float64)
+        raw_arr = np.asarray(x_2d_or_3d, dtype=np.float64)
+        if raw_arr.ndim not in (2, 3) or raw_arr.shape[0] < 1:
+            raise ValueError(f"EdgeInferenceArtifact expects non-empty 2-D or 3-D array, got {raw_arr.shape}.")
+        if raw_arr.shape[1] != self.input_length:
+            raise ValueError(
+                f"EdgeInferenceArtifact expected input_length={self.input_length}, got {raw_arr.shape[1]}."
+            )
+        in_ch = 1 if raw_arr.ndim == 2 else int(raw_arr.shape[2])
+        if in_ch != self.n_channels:
+            raise ValueError(
+                f"EdgeInferenceArtifact expected n_channels={self.n_channels}, got {in_ch}."
+            )
+        if not np.all(np.isfinite(raw_arr)):
+            raise ValueError("EdgeInferenceArtifact received non-finite CGM values.")
+
         if self.ort_session is not None:
-            x3 = arr[:, :, None] if arr.ndim == 2 else arr
+            arr32 = raw_arr.astype(np.float32)
+            x3 = arr32[:, :, None] if arr32.ndim == 2 else arr32
             # Static batch-1 ONNX graph loops cleanly if B > 1, or executes in a single call for B == 1
             if len(x3) == 1:
                 out = self.ort_session.run(None, {"cgm_window": x3})[0]
@@ -126,8 +143,8 @@ class EdgeInferenceArtifact:
             preds = [self.ort_session.run(None, {"cgm_window": x3[i : i + 1]})[0].item() for i in range(len(x3))]
             return np.asarray(preds, dtype=np.float64)
 
-        x2 = arr[:, :, 0] if arr.ndim == 3 else arr
-        extra = arr[:, :, 1:] if (arr.ndim == 3 and arr.shape[2] > 1) else None
+        x2 = raw_arr[:, :, 0] if raw_arr.ndim == 3 else raw_arr
+        extra = raw_arr[:, :, 1:] if (raw_arr.ndim == 3 and raw_arr.shape[2] > 1) else None
         if self.architecture == "persistence":
             return np.asarray(x2[:, -1], dtype=np.float64).copy()
         if self.architecture == "ridge":
@@ -158,6 +175,7 @@ def export_model_for_edge(
     *,
     input_length: int = 12,
     n_channels: int = 1,
+    prediction_horizon_minutes: int = 30,
     export_onnx: bool = True,
     opset_version: int = 17,
     reference_windows: Optional[np.ndarray] = None,
@@ -167,14 +185,18 @@ def export_model_for_edge(
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
+    resolved_len = int(getattr(model, "_input_length", None) or input_length)
+    resolved_ch = int(getattr(model, "_n_channels", None) or n_channels)
+
     bundle_path = out_root / f"{model.model_id}.iints_edge.json"
     bundle_payload = {
         "format": "iints_edge_v1",
         "clinical_use": False,
         "model_id": model.model_id,
         "architecture": model.architecture,
-        "input_length": int(input_length),
-        "n_channels": int(n_channels),
+        "input_length": resolved_len,
+        "n_channels": resolved_ch,
+        "prediction_horizon_minutes": int(prediction_horizon_minutes),
         "tensorrt_notes": (
             "TCN uses static Conv1d + Relu + Add + Linear (100% native TensorRT FP16/FP32). "
             "GRU uses static-length RNN ops supported in TensorRT >= 8.6 / JetPack 6.x."
@@ -187,21 +209,30 @@ def export_model_for_edge(
     onnx_path: Optional[Path] = None
     onnx_status = "skipped_or_torch_unavailable"
     if export_onnx and isinstance(model, (GRUGlucosePredictor, TCNGlucosePredictor)) and TORCH_AVAILABLE:
+        import inspect
         import torch
 
         try:
             torch_mod = model.to_torch_module()
-            dummy = torch.full((1, int(input_length), int(n_channels)), 135.0, dtype=torch.float32)
+            dummy = torch.full((1, resolved_len, resolved_ch), 135.0, dtype=torch.float32)
             cand_onnx = out_root / f"{model.model_id}.onnx"
-            torch.onnx.export(
-                torch_mod,
-                dummy,
-                str(cand_onnx),
-                input_names=["cgm_window"],
-                output_names=["predicted_glucose_mgdl"],
-                opset_version=int(opset_version),
-                do_constant_folding=True,
-            )
+            export_kwargs: Dict[str, Any] = {
+                "input_names": ["cgm_window"],
+                "output_names": ["predicted_glucose_mgdl"],
+                "opset_version": int(opset_version),
+                "do_constant_folding": True,
+            }
+            if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+                export_kwargs["dynamo"] = False
+            try:
+                torch.onnx.export(torch_mod, dummy, str(cand_onnx), **export_kwargs)
+            except Exception:
+                export_kwargs.pop("dynamo", None)
+                torch.onnx.export(torch_mod, dummy, str(cand_onnx), **export_kwargs)
+            if ONNX_AVAILABLE:
+                import onnx as _onnx_pkg
+
+                _onnx_pkg.checker.check_model(str(cand_onnx))
             onnx_path = cand_onnx
             onnx_status = f"exported_opset_{opset_version}"
         except Exception as exc:  # pragma: no cover - depends on local onnxscript/onnx build
@@ -211,7 +242,7 @@ def export_model_for_edge(
     ref_X = (
         np.asarray(reference_windows, dtype=np.float64)
         if reference_windows is not None
-        else np.linspace(105.0, 165.0, int(input_length) * 8, dtype=np.float64).reshape(8, int(input_length))
+        else np.linspace(105.0, 165.0, resolved_len * 8, dtype=np.float64).reshape(8, resolved_len)
     )
     parity = verify_numerical_parity(model, artifact, ref_X, tolerance_mgdl=parity_tolerance_mgdl)
 

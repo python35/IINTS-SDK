@@ -196,6 +196,7 @@ def main() -> None:
         edge_rows.append(
             {
                 "model_id": mid,
+                "onnx_status": exp["onnx_status"],
                 "runtime": bench["runtime"],
                 "max_parity_diff_mgdl": exp["parity"]["max_abs_diff_mgdl"],
                 "parity_passed": exp["parity"]["passed"],
@@ -233,17 +234,37 @@ def main() -> None:
                 ]
             ),
             "",
+            "### 1B. Paired Subject-Level Comparison vs Persistence & vs Ridge",
+            _md_table(tr_out["vs_persistence_table"]),
+            "",
+            _md_table(tr_out["vs_ridge_table"]),
+            "",
+            "### 1C. Glycemic-Range Stratified Test Error (`hypo < 70`, `target 70-180`, `hyper > 180 mg/dL`)",
+            _md_table(
+                tr_out["by_glycemic_range"][
+                    ["model_id", "glycemic_range", "n_samples", "mae", "rmse", "median_abs_error"]
+                ]
+            ),
+            "",
             "## 2. Seed Initialization Sensitivity (`seeds = " + str(list(seed_tuple)) + "`)",
             _md_table(tr_out["seed_sensitivity"]),
             "",
-            "## 3. CGM Fault Robustness Paired Degradation vs Clean (`Delta MAE` per Subject)",
+            "## 3. CGM Fault Robustness Benchmark",
+            "### 3A. Within-Model Paired Degradation vs Clean (`Perturbed - Clean` per Subject)",
             _md_table(
                 rob_out["paired_degradation"][
                     ["condition_id", "model_id", "n_subjects", "clean_mean_subject_mae", "perturbed_mean_subject_mae", "mean_delta_mae", "ci95_delta_low", "ci95_delta_high", "p_holm_bonferroni"]
                 ]
             ),
             "",
-            "## 4. Edge Export Numerical Parity & Batch-Size-1 Latency Benchmark",
+            "### 3B. Cross-Model Performance Differences Under Each Fault (`Candidate - Persistence` & Differential Degradation)",
+            _md_table(
+                rob_out["cross_model_comparison"][
+                    ["condition_id", "candidate_model", "mean_delta_mae_vs_ref", "ci95_low", "ci95_high", "subjects_outperforming_ref", "mean_differential_degradation_mgdl", "p_holm_bonferroni"]
+                ]
+            ),
+            "",
+            "## 4. Edge/ONNX Export Numerical Parity & Batch-Size-1 Latency Benchmark",
             _md_table(edge_df),
             "",
         ]

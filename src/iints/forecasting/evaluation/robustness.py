@@ -204,14 +204,63 @@ def run_cgm_robustness_benchmark(
     if not degradation_df.empty:
         degradation_df["p_holm_bonferroni"] = holm_bonferroni(degradation_df["wilcoxon_p_raw"].tolist())
 
+    # Cross-model paired comparison under each fault condition (Candidate vs Baseline + differential degradation)
+    ref_baseline_id: str | None = None
+    for cand_ref in ("iints-persistence-glucose-v1", "iints-ridge-glucose-v1"):
+        if cand_ref in models:
+            ref_baseline_id = cand_ref
+            break
+    if ref_baseline_id is None and models:
+        ref_baseline_id = next(iter(models.keys()))
+
+    cross_rows: List[Dict[str, Any]] = []
+    if ref_baseline_id is not None:
+        for cond in conditions:
+            ref_clean_subj = cond_evals[(clean_id, ref_baseline_id)]["per_subject"].set_index("subject_id")["mae"]
+            ref_pert_subj = cond_evals[(cond.condition_id, ref_baseline_id)]["per_subject"].set_index("subject_id")["mae"]
+            ref_deg_subj = ref_pert_subj - ref_clean_subj
+
+            for mid in models:
+                if mid == ref_baseline_id:
+                    continue
+                comp = compare_models_by_subject(
+                    cond_evals[(cond.condition_id, ref_baseline_id)],
+                    cond_evals[(cond.condition_id, mid)],
+                    seed=seed,
+                )
+                m_clean_subj = cond_evals[(clean_id, mid)]["per_subject"].set_index("subject_id")["mae"]
+                m_pert_subj = cond_evals[(cond.condition_id, mid)]["per_subject"].set_index("subject_id")["mae"]
+                diff_in_deg = ((m_pert_subj - m_clean_subj) - ref_deg_subj).to_numpy(dtype=float)
+                cross_rows.append(
+                    {
+                        "condition_id": cond.condition_id,
+                        "family": cond.family,
+                        "severity_value": cond.severity_value,
+                        "reference_model": ref_baseline_id,
+                        "candidate_model": mid,
+                        "n_subjects": comp["n_subjects"],
+                        "mean_delta_mae_vs_ref": comp["mean_delta_mae"],
+                        "ci95_low": comp["ci95_delta_low"],
+                        "ci95_high": comp["ci95_delta_high"],
+                        "subjects_outperforming_ref": comp["subjects_improved"],
+                        "mean_differential_degradation_mgdl": float(np.mean(diff_in_deg)),
+                        "wilcoxon_p_raw": comp["wilcoxon_p_value"],
+                    }
+                )
+    cross_df = pd.DataFrame(cross_rows)
+    if not cross_df.empty:
+        cross_df["p_holm_bonferroni"] = holm_bonferroni(cross_df["wilcoxon_p_raw"].tolist())
+
     if output_dir is not None:
         out_p = Path(output_dir)
         out_p.mkdir(parents=True, exist_ok=True)
         summary_df.to_csv(out_p / "robustness_condition_summary.csv", index=False)
         degradation_df.to_csv(out_p / "robustness_paired_degradation.csv", index=False)
+        cross_df.to_csv(out_p / "robustness_cross_model_comparison.csv", index=False)
 
     return {
         "clean_condition_id": clean_id,
         "condition_summary": summary_df,
         "paired_degradation": degradation_df,
+        "cross_model_comparison": cross_df,
     }

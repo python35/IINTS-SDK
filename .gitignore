@@ -44,8 +44,6 @@ data_packs/ohio_merged.parquet
 data_packs/**/processed/
 # Trained model outputs (root-only; never ignore src/**/models/ Python packages)
 /models/
-!src/iints/forecasting/models/
-!src/iints/forecasting/models/**
 
 # Private/gated diabetes datasets. Keep raw data local; never commit these.
 OhioT1DM-volledig/

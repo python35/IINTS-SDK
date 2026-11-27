@@ -99,7 +99,9 @@ def _train_numpy_tcn(
     z_train: np.ndarray,
     target_delta: np.ndarray,
     z_val: Optional[np.ndarray],
-    val_delta: Optional[np.ndarray],
+    last_val_mgdl: Optional[np.ndarray],
+    y_val_mgdl: Optional[np.ndarray],
+    delta_scale: float,
     *,
     channels: int,
     kernel_size: int,
@@ -114,6 +116,7 @@ def _train_numpy_tcn(
     n_samples, _, c_in = z_train.shape
     ch = int(channels)
     ks = int(kernel_size)
+    huber_beta = 0.5
 
     def _he(fan_in: int, shape: tuple[int, ...]) -> np.ndarray:
         return rng.normal(0.0, np.sqrt(2.0 / max(1, fan_in)), size=shape).astype(np.float64)
@@ -145,7 +148,7 @@ def _train_numpy_tcn(
 
     for _ in range(max(1, int(max_epochs))):
         perm = rng.permutation(n_samples)
-        ep_sq = 0.0
+        ep_loss = 0.0
         for s in range(0, n_samples, max(1, int(batch_size))):
             idx = perm[s : s + batch_size]
             xb = np.transpose(z_train[idx], (0, 2, 1))
@@ -169,11 +172,13 @@ def _train_numpy_tcn(
             last_f = h2[:, :, -1]
             pred = (last_f @ params["w_out"].T + params["b_out"][None, :]).ravel()
             diff = pred - yb
-            ep_sq += float(np.sum(diff ** 2))
+            abs_d = np.abs(diff)
+            huber = np.where(abs_d < huber_beta, 0.5 * (diff ** 2) / huber_beta, abs_d - 0.5 * huber_beta)
+            ep_loss += float(np.sum(huber))
 
-            # Backward
+            # Backward (exact SmoothL1(beta=0.5) gradient)
             grads: Dict[str, np.ndarray] = {}
-            d_pred = np.clip((2.0 / bsz) * diff, -5.0, 5.0)[:, None]
+            d_pred = (np.clip(diff / huber_beta, -1.0, 1.0) / bsz)[:, None]
             grads["w_out"] = d_pred.T @ last_f
             grads["b_out"] = np.sum(d_pred, axis=0)
 
@@ -201,12 +206,13 @@ def _train_numpy_tcn(
                 vh = v_s[k] / (1.0 - beta2 ** step_num)
                 params[k] -= lr * mh / (np.sqrt(vh) + eps)
 
-        tr_hist.append(float(np.sqrt(ep_sq / max(1, n_samples))))
-        if z_val is not None and val_delta is not None and len(z_val) > 0:
+        tr_hist.append(float(ep_loss / max(1, n_samples)))
+        if z_val is not None and last_val_mgdl is not None and y_val_mgdl is not None and len(z_val) > 0:
             vp = numpy_causal_tcn_forward(z_val, params, dilations=dilations)
-            v_mae = float(np.mean(np.abs(vp - val_delta)))
+            v_pred_mgdl = np.clip(last_val_mgdl + vp * delta_scale, 20.0, 600.0)
+            v_mae = float(np.mean(np.abs(v_pred_mgdl - y_val_mgdl)))
             va_hist.append(v_mae)
-            if v_mae < best_val - 1e-5:
+            if v_mae < best_val - 1e-4:
                 best_val = v_mae
                 best_params = {k: v.copy() for k, v in params.items()}
                 stale = 0
@@ -256,21 +262,38 @@ class TCNGlucosePredictor(WindowForecaster):
         self.scaler = TrainOnlyStandardScaler()
         self.step_scale: float = 5.0
         self.delta_scale: float = 25.0
+        self._input_length: Optional[int] = None
+        self._n_channels: Optional[int] = None
         self.weights: Optional[Dict[str, np.ndarray]] = None
         self.train_loss_history: List[float] = []
         self.val_mae_history: List[float] = []
         self.active_backend: str = "uninitialized"
 
-    def _prepare_3d(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _prepare_3d(self, X: np.ndarray, *, check_dims: bool = True) -> tuple[np.ndarray, np.ndarray]:
         arr = np.asarray(X, dtype=np.float64)
         if arr.ndim == 2:
             g = arr
             extra = None
-        elif arr.ndim == 3:
+            n_chan = 1
+        elif arr.ndim == 3 and arr.shape[2] >= 1:
             g = arr[:, :, 0]
             extra = arr[:, :, 1:] if arr.shape[2] > 1 else None
+            n_chan = int(arr.shape[2])
         else:
             raise ValueError(f"Expected 2-D or 3-D CGM input, got {arr.shape}")
+        if arr.shape[0] < 1 or arr.shape[1] < 1:
+            raise ValueError(f"Expected non-empty CGM input windows, got shape {arr.shape}")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("TCNGlucosePredictor received non-finite CGM window values.")
+        if check_dims:
+            if self._input_length is not None and arr.shape[1] != self._input_length:
+                raise ValueError(
+                    f"TCNGlucosePredictor expected input_length={self._input_length}, got {arr.shape[1]}."
+                )
+            if self._n_channels is not None and n_chan != self._n_channels:
+                raise ValueError(
+                    f"TCNGlucosePredictor expected n_channels={self._n_channels}, got {n_chan}."
+                )
         last_g = g[:, -1]
         z_abs = self.scaler.transform(g)
         z_diff = np.zeros_like(g)
@@ -291,6 +314,14 @@ class TCNGlucosePredictor(WindowForecaster):
     ) -> "TCNGlucosePredictor":
         arr_tr = np.asarray(X_train, dtype=np.float64)
         y_tr = np.asarray(y_train, dtype=np.float64).ravel()
+        if arr_tr.ndim not in (2, 3) or len(arr_tr) == 0 or len(arr_tr) != len(y_tr) or arr_tr.shape[1] < 1:
+            raise ValueError("X_train must be non-empty [N, L] or [N, L, C] matching y_train [N].")
+        if not (np.all(np.isfinite(arr_tr)) and np.all(np.isfinite(y_tr))):
+            raise ValueError("TCNGlucosePredictor.fit requires strictly finite X_train and y_train.")
+
+        self._input_length = int(arr_tr.shape[1])
+        self._n_channels = 1 if arr_tr.ndim == 2 else int(arr_tr.shape[2])
+
         g_channel = arr_tr[:, :, 0] if arr_tr.ndim == 3 else arr_tr
         self.scaler.fit(g_channel)
         diffs_tr = np.diff(g_channel, axis=1) if g_channel.shape[1] > 1 else np.zeros_like(g_channel)
@@ -298,13 +329,24 @@ class TCNGlucosePredictor(WindowForecaster):
         raw_delta_tr = y_tr - g_channel[:, -1]
         self.delta_scale = float(max(5.0, np.std(raw_delta_tr)))
 
-        z_tr, _ = self._prepare_3d(arr_tr)
+        z_tr, _ = self._prepare_3d(arr_tr, check_dims=True)
         norm_delta_tr = raw_delta_tr / self.delta_scale
 
-        z_val, norm_delta_val = None, None
-        if X_val is not None and y_val is not None and len(X_val) > 0:
-            z_val, last_val = self._prepare_3d(np.asarray(X_val, dtype=np.float64))
-            norm_delta_val = (np.asarray(y_val, dtype=np.float64).ravel() - last_val) / self.delta_scale
+        z_val: Optional[np.ndarray] = None
+        last_val: Optional[np.ndarray] = None
+        y_v_mgdl: Optional[np.ndarray] = None
+        if X_val is not None or y_val is not None:
+            if X_val is None or y_val is None:
+                raise ValueError("Both X_val and y_val must be provided together when using validation early stopping.")
+            x_v_arr = np.asarray(X_val, dtype=np.float64)
+            y_v_arr = np.asarray(y_val, dtype=np.float64).ravel()
+            if len(x_v_arr) != len(y_v_arr):
+                raise ValueError("X_val and y_val must have matching sample counts.")
+            if len(x_v_arr) > 0:
+                if not np.all(np.isfinite(y_v_arr)):
+                    raise ValueError("TCNGlucosePredictor.fit requires strictly finite y_val.")
+                z_val, last_val = self._prepare_3d(x_v_arr, check_dims=True)
+                y_v_mgdl = y_v_arr
 
         use_torch = (self.requested_backend == "torch") or (
             self.requested_backend == "auto" and TORCH_AVAILABLE
@@ -313,14 +355,16 @@ class TCNGlucosePredictor(WindowForecaster):
             raise ImportError("PyTorch requested (`backend='torch'`) but `torch` is not installed.")
 
         if use_torch:
-            self._fit_torch(z_tr, norm_delta_tr, z_val, norm_delta_val)
+            self._fit_torch(z_tr, norm_delta_tr, z_val, last_val, y_v_mgdl)
         else:
             self.active_backend = "numpy_causal_conv"
             w, tr_h, va_h = _train_numpy_tcn(
                 z_tr,
                 norm_delta_tr,
                 z_val,
-                norm_delta_val,
+                last_val,
+                y_v_mgdl,
+                self.delta_scale,
                 channels=self.channels,
                 kernel_size=self.kernel_size,
                 dilations=self.dilations,
@@ -332,7 +376,7 @@ class TCNGlucosePredictor(WindowForecaster):
             )
             self.weights = w
             self.train_loss_history = tr_h
-            self.val_mae_history = [v * self.delta_scale for v in va_h]
+            self.val_mae_history = va_h
         return self
 
     def _fit_torch(
@@ -340,11 +384,10 @@ class TCNGlucosePredictor(WindowForecaster):
         z_tr: np.ndarray,
         norm_delta_tr: np.ndarray,
         z_val: Optional[np.ndarray],
-        norm_delta_val: Optional[np.ndarray],
+        last_val_mgdl: Optional[np.ndarray],
+        y_val_mgdl: Optional[np.ndarray],
     ) -> None:
         assert torch is not None and nn is not None and F is not None
-        torch.manual_seed(self.seed)
-        np.random.seed(self.seed)
         dev = (
             torch.device("cuda" if torch.cuda.is_available() else "cpu")
             if self.requested_device == "auto"
@@ -377,54 +420,68 @@ class TCNGlucosePredictor(WindowForecaster):
                 h2 = F.relu(d2 + h1)
                 return self.head(h2[:, :, -1])
 
-        net = _TorchTCN().to(dev)
+        fork_devs = [dev] if dev.type == "cuda" else []
+        with torch.random.fork_rng(devices=fork_devs):
+            torch.manual_seed(self.seed)
+            if dev.type == "cuda":
+                torch.cuda.manual_seed_all(self.seed)
+            net = _TorchTCN().to(dev)
+
         opt = torch.optim.Adam(net.parameters(), lr=self.learning_rate)
-        loss_fn = nn.MSELoss()
+        loss_fn = nn.SmoothL1Loss(beta=0.5)
 
         x_t = torch.tensor(z_tr, dtype=torch.float32, device=dev)
         y_t = torch.tensor(norm_delta_tr[:, None], dtype=torch.float32, device=dev)
         xv_t = torch.tensor(z_val, dtype=torch.float32, device=dev) if z_val is not None else None
-        yv_t = torch.tensor(norm_delta_val[:, None], dtype=torch.float32, device=dev) if norm_delta_val is not None else None
+        lv_t = torch.tensor(last_val_mgdl[:, None], dtype=torch.float32, device=dev) if last_val_mgdl is not None else None
+        yv_t = torch.tensor(y_val_mgdl[:, None], dtype=torch.float32, device=dev) if y_val_mgdl is not None else None
 
         best_val = float("inf")
-        best_sd = None
+        best_sd = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
         stale = 0
         rng = np.random.default_rng(self.seed)
         self.train_loss_history = []
         self.val_mae_history = []
 
-        for _ in range(max(1, self.max_epochs)):
-            net.train()
-            perm = rng.permutation(len(z_tr))
-            ep_loss = 0.0
-            for s in range(0, len(z_tr), max(1, self.batch_size)):
-                idx = perm[s : s + self.batch_size]
-                opt.zero_grad()
-                pred = net(x_t[idx])
-                loss = loss_fn(pred, y_t[idx])
-                loss.backward()
-                nn.utils.clip_grad_norm_(net.parameters(), 2.0)
-                opt.step()
-                ep_loss += float(loss.item()) * len(idx)
-            self.train_loss_history.append(float(np.sqrt(ep_loss / max(1, len(z_tr)))))
+        prev_threads = torch.get_num_threads()
+        if dev.type == "cpu" and prev_threads > 2:
+            torch.set_num_threads(2)
+        try:
+            for _ in range(max(1, self.max_epochs)):
+                net.train()
+                perm = rng.permutation(len(z_tr))
+                ep_loss = 0.0
+                for s in range(0, len(z_tr), max(1, self.batch_size)):
+                    idx = perm[s : s + self.batch_size]
+                    opt.zero_grad()
+                    pred = net(x_t[idx])
+                    loss = loss_fn(pred, y_t[idx])
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(net.parameters(), 2.0)
+                    opt.step()
+                    ep_loss += float(loss.item()) * len(idx)
+                self.train_loss_history.append(float(ep_loss / max(1, len(z_tr))))
 
-            if xv_t is not None and yv_t is not None:
-                net.eval()
-                with torch.no_grad():
-                    v_mae = float(torch.mean(torch.abs(net(xv_t) - yv_t)).item()) * self.delta_scale
-                self.val_mae_history.append(v_mae)
-                if v_mae < best_val - 1e-4:
-                    best_val = v_mae
-                    best_sd = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
-                    stale = 0
+                if xv_t is not None and lv_t is not None and yv_t is not None:
+                    net.eval()
+                    with torch.no_grad():
+                        vp = net(xv_t)
+                        pred_mgdl = torch.clamp(lv_t + vp * self.delta_scale, 20.0, 600.0)
+                        v_mae = float(torch.mean(torch.abs(pred_mgdl - yv_t)).item())
+                    self.val_mae_history.append(v_mae)
+                    if v_mae < best_val - 1e-4:
+                        best_val = v_mae
+                        best_sd = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+                        stale = 0
+                    else:
+                        stale += 1
+                        if stale >= self.early_stopping_patience:
+                            break
                 else:
-                    stale += 1
-                    if stale >= self.early_stopping_patience:
-                        break
-            else:
-                best_sd = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
-
-        assert best_sd is not None
+                    best_sd = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+        finally:
+            if dev.type == "cpu" and torch.get_num_threads() != prev_threads:
+                torch.set_num_threads(prev_threads)
         self.weights = {
             "b1_w1": best_sd["b1_c1.weight"].numpy().astype(np.float64),
             "b1_b1": best_sd["b1_c1.bias"].numpy().astype(np.float64),
@@ -464,6 +521,9 @@ class TCNGlucosePredictor(WindowForecaster):
         step_f = float(self.step_scale)
         d_scale = float(self.delta_scale)
 
+        has_multi_steps = int(self._input_length or 12) > 1
+        has_extra_ch = c_in > 3
+
         class _ExportableTCN(nn.Module):
             def __init__(self) -> None:
                 super().__init__()
@@ -478,13 +538,13 @@ class TCNGlucosePredictor(WindowForecaster):
                 g = x_raw[:, :, 0:1]
                 last_g = g[:, -1, :]
                 z_abs = (g - mean_f) / std_f
-                if x_raw.shape[1] > 1:
+                if has_multi_steps:
                     z_diff = torch.cat([torch.zeros_like(g[:, :1, :]), (g[:, 1:, :] - g[:, :-1, :]) / step_f], dim=1)
                 else:
                     z_diff = torch.zeros_like(g)
                 z_rel0 = (g - g[:, :1, :]) / d_scale
                 feats = [z_abs, z_diff, z_rel0]
-                if x_raw.shape[2] > 1:
+                if has_extra_ch:
                     feats.append(x_raw[:, :, 1:])
                 z_in = torch.cat(feats, dim=2)
                 x = z_in.transpose(1, 2)
@@ -525,6 +585,8 @@ class TCNGlucosePredictor(WindowForecaster):
             "channels": self.channels,
             "kernel_size": self.kernel_size,
             "dilations": list(self.dilations),
+            "input_length": self._input_length,
+            "n_channels": self._n_channels,
             "seed": self.seed,
             "active_backend": self.active_backend,
             "scaler": self.scaler.to_dict(),
@@ -545,6 +607,8 @@ class TCNGlucosePredictor(WindowForecaster):
             seed=int(payload.get("seed", 42)),
             model_id=str(payload.get("model_id", cls.model_id)),
         )
+        inst._input_length = int(payload["input_length"]) if payload.get("input_length") is not None else None
+        inst._n_channels = int(payload["n_channels"]) if payload.get("n_channels") is not None else None
         inst.active_backend = str(payload.get("active_backend", "restored"))
         inst.scaler = TrainOnlyStandardScaler.from_dict(payload["scaler"])
         inst.step_scale = float(payload.get("step_scale", 5.0))
