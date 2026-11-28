@@ -142,6 +142,9 @@ const pickerIds = [
   "foundation-glucofm-train-output-browse-btn",
   "foundation-glucofm-csv-browse-btn",
   "foundation-glucofm-checkpoint-browse-btn",
+  "forecasting-study-dir-browse-btn",
+  "forecasting-data-path-browse-btn",
+  "forecasting-edge-bundle-browse-btn",
   "mechanistic-model-browse-btn",
   "copasi-model-browse-btn",
   "cellml-model-browse-btn",
@@ -217,7 +220,7 @@ if (!html.includes("FMI does not sandbox native code or OS access")) {
   process.exit(1);
 }
 
-for (const view of ["overview", "run", "results", "reproducibility", "ai", "foundation", "eucys", "research", "evidence", "settings"]) {
+for (const view of ["overview", "run", "results", "reproducibility", "ai", "forecasting", "foundation", "eucys", "research", "evidence", "settings"]) {
   if (!html.includes(`data-view="${view}"`) || !html.includes(`data-view-panel="${view}"`)) {
     console.error(`Missing navigation or panel mapping for ${view}.`);
     process.exit(1);

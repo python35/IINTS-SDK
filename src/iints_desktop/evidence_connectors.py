@@ -62,6 +62,30 @@ def list_evidence_connectors() -> list[EvidenceConnector]:
             provenance_note="pLDDT and PAE describe prediction confidence, not pathogenicity or metabolic severity.",
         ),
         EvidenceConnector(
+            key="alphagenome",
+            title="Google AlphaGenome & Atlas",
+            category="Regulatory genomics and splicing",
+            integration_status="Integrated AVI variant scoring + offline Atlas deep-links",
+            why_it_matters=(
+                "Evaluates non-coding, regulatory, and splicing variant effects across RNA-seq, DNase, "
+                "ChIP-TF, and 18 AVI modalities for diabetes loci (INS, INSR, SLC2A4, GCGR, GCK, HNF1A)."
+            ),
+            app_use=(
+                "Regulatory variant evidence bundles, saturation-mutagenesis window scans, and validated "
+                "AlphaGenome Atlas deep-links alongside structural AlphaFold context."
+            ),
+            primary_url="https://deepmind.google.com/science/alphagenome/atlas",
+            docs_url="https://deepmind.google.com/science/alphagenome/",
+            default_query="chr11:2159779-2161209 INS",
+            integration_level="integrated",
+            access_mode="Hybrid: live AlphaGenome Atlas API (ALPHAGENOME_API_KEY) + offline Atlas URL & locus curations",
+            writes_local_evidence=True,
+            provenance_note=(
+                "AlphaGenome AVI Phred and track scores describe predicted molecular/regulatory effects only "
+                "and never calibrate virtual-patient physiology or clinical treatment."
+            ),
+        ),
+        EvidenceConnector(
             key="ensembl-vep-alphamissense",
             title="Ensembl VEP + AlphaMissense",
             category="Variant interpretation",

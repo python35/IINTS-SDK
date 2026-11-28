@@ -18,10 +18,10 @@
       {
         "label": "main",
         "title": "IINTS-AF Research Workbench",
-        "width": 1240,
+        "width": 1280,
         "height": 820,
-        "minWidth": 600,
-        "minHeight": 520,
+        "minWidth": 720,
+        "minHeight": 560,
         "center": true,
         "resizable": true,
         "devtools": false,

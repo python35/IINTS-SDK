@@ -183,17 +183,20 @@ fn python_bridge_timeout(args: &[String]) -> Duration {
         | "evidence-connectors"
         | "mechanistic-status"
         | "cross-scale-status"
+        | "forecasting-status"
         | "history"
         | "ai-check"
         | "ai-models" => 20,
+        "forecasting-predict-window" => 30,
         "preview" | "mechanistic-inspect" | "copasi-inspect" | "cellml-inspect" | "fmi-inspect" => {
             60
         }
         "molecule-pae" | "binding-query" | "cellml-validate" | "mdmp-certify"
-        | "academic-bundle" => 300,
+        | "academic-bundle" | "forecasting-edge-benchmark" => 300,
+        "forecasting-run-baselines" => 600,
         "genomics-sim" | "tissue-stress" | "mechanistic-run" | "copasi-run" | "fmi-run" => 900,
         "ai-start" | "ai-ask" => 1_200,
-        "run" => 1_800,
+        "run" | "forecasting-train-study" => 1_800,
         _ => 120,
     };
     Duration::from_secs(seconds)
@@ -1346,6 +1349,278 @@ async fn generate_eucys_playbook(output_dir: String) -> Result<Value, String> {
     run_python_bridge_async(args).await
 }
 
+fn validate_forecasting_dataset_kind(dataset: &str) -> Result<String, String> {
+    let normalized = dataset.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "ohiot1dm" | "iints_virtual" | "carelink" => Ok(normalized),
+        _ => Err(
+            "Unsupported forecasting dataset; choose ohiot1dm, iints_virtual, or carelink."
+                .to_string(),
+        ),
+    }
+}
+
+#[tauri::command]
+async fn forecasting_workbench_status(
+    study_dir: Option<String>,
+    registry_dir: Option<String>,
+) -> Result<Value, String> {
+    let mut args = vec!["forecasting-status".to_string()];
+    if let Some(dir) = study_dir.filter(|value| !value.trim().is_empty()) {
+        args.push("--study-dir".to_string());
+        args.push(dir);
+    }
+    if let Some(reg) = registry_dir.filter(|value| !value.trim().is_empty()) {
+        args.push("--registry-dir".to_string());
+        args.push(reg);
+    }
+    run_python_bridge_async(args).await
+}
+
+#[tauri::command]
+async fn validate_forecasting_dataset(
+    dataset: String,
+    data_path: Option<String>,
+    virtual_subjects: Option<i64>,
+    seed: Option<i64>,
+    horizon_minutes: Option<i64>,
+) -> Result<Value, String> {
+    let kind = validate_forecasting_dataset_kind(&dataset)?;
+    if matches!(kind.as_str(), "ohiot1dm" | "carelink")
+        && data_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(format!(
+            "Dataset '{kind}' requires an explicit local path; synthetic data is never substituted automatically."
+        ));
+    }
+    let bounded_subjects = virtual_subjects.unwrap_or(12).clamp(2, 200);
+    let bounded_seed = seed.unwrap_or(42).clamp(0, 2_147_483_647);
+    let bounded_horizon = horizon_minutes.unwrap_or(30).clamp(5, 180);
+    let mut args = vec![
+        "forecasting-validate-data".to_string(),
+        "--dataset".to_string(),
+        kind,
+        "--virtual-subjects".to_string(),
+        bounded_subjects.to_string(),
+        "--seed".to_string(),
+        bounded_seed.to_string(),
+        "--horizon-minutes".to_string(),
+        bounded_horizon.to_string(),
+    ];
+    if let Some(path) = data_path.filter(|value| !value.trim().is_empty()) {
+        args.push("--data-path".to_string());
+        args.push(path);
+    }
+    run_python_bridge_async(args).await
+}
+
+#[tauri::command]
+async fn run_forecasting_baselines(
+    dataset: String,
+    data_path: Option<String>,
+    output_dir: String,
+    virtual_subjects: Option<i64>,
+    seed: Option<i64>,
+    horizon_minutes: Option<i64>,
+) -> Result<Value, String> {
+    let kind = validate_forecasting_dataset_kind(&dataset)?;
+    if output_dir.trim().is_empty() {
+        return Err("output_dir is required".to_string());
+    }
+    if matches!(kind.as_str(), "ohiot1dm" | "carelink")
+        && data_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(format!(
+            "Dataset '{kind}' requires an explicit local path; synthetic data is never substituted automatically."
+        ));
+    }
+    let mut args = vec![
+        "forecasting-run-baselines".to_string(),
+        "--dataset".to_string(),
+        kind,
+        "--output-dir".to_string(),
+        output_dir,
+        "--virtual-subjects".to_string(),
+        virtual_subjects.unwrap_or(12).clamp(2, 200).to_string(),
+        "--seed".to_string(),
+        seed.unwrap_or(42).clamp(0, 2_147_483_647).to_string(),
+        "--horizon-minutes".to_string(),
+        horizon_minutes.unwrap_or(30).clamp(5, 180).to_string(),
+    ];
+    if let Some(path) = data_path.filter(|value| !value.trim().is_empty()) {
+        args.push("--data-path".to_string());
+        args.push(path);
+    }
+    run_python_bridge_async(args).await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn run_forecasting_study(
+    dataset: String,
+    data_path: Option<String>,
+    output_dir: String,
+    seeds: Option<String>,
+    epochs: Option<i64>,
+    virtual_subjects: Option<i64>,
+    seed: Option<i64>,
+    horizon_minutes: Option<i64>,
+    include_robustness: Option<bool>,
+    include_edge: Option<bool>,
+) -> Result<Value, String> {
+    let kind = validate_forecasting_dataset_kind(&dataset)?;
+    if output_dir.trim().is_empty() {
+        return Err("output_dir is required".to_string());
+    }
+    if matches!(kind.as_str(), "ohiot1dm" | "carelink")
+        && data_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(format!(
+            "Dataset '{kind}' requires an explicit local path; synthetic data is never substituted automatically."
+        ));
+    }
+    let seed_csv = seeds
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "11,23,42,67,89".to_string());
+    if !seed_csv
+        .chars()
+        .all(|ch| ch.is_ascii_digit() || ch == ',' || ch == ' ')
+    {
+        return Err("Seeds must be comma-separated non-negative integers.".to_string());
+    }
+    let mut args = vec![
+        "forecasting-train-study".to_string(),
+        "--dataset".to_string(),
+        kind,
+        "--output-dir".to_string(),
+        output_dir,
+        "--seeds".to_string(),
+        seed_csv,
+        "--epochs".to_string(),
+        epochs.unwrap_or(35).clamp(1, 500).to_string(),
+        "--virtual-subjects".to_string(),
+        virtual_subjects.unwrap_or(12).clamp(2, 200).to_string(),
+        "--seed".to_string(),
+        seed.unwrap_or(42).clamp(0, 2_147_483_647).to_string(),
+        "--horizon-minutes".to_string(),
+        horizon_minutes.unwrap_or(30).clamp(5, 180).to_string(),
+    ];
+    if let Some(path) = data_path.filter(|value| !value.trim().is_empty()) {
+        args.push("--data-path".to_string());
+        args.push(path);
+    }
+    if !include_robustness.unwrap_or(true) {
+        args.push("--skip-robustness".to_string());
+    }
+    if !include_edge.unwrap_or(true) {
+        args.push("--skip-edge".to_string());
+    }
+    run_python_bridge_async(args).await
+}
+
+#[tauri::command]
+async fn benchmark_forecasting_edge(
+    bundle_path: String,
+    warmup: Option<i64>,
+    runs: Option<i64>,
+    idle_power_mw: Option<f64>,
+    output_json: Option<String>,
+) -> Result<Value, String> {
+    if bundle_path.trim().is_empty() {
+        return Err("bundle_path is required".to_string());
+    }
+    let idle = idle_power_mw.unwrap_or(0.0);
+    if !idle.is_finite() || !(0.0..=100_000.0).contains(&idle) {
+        return Err("idle_power_mw must be finite and between 0 and 100,000 mW".to_string());
+    }
+    let mut args = vec![
+        "forecasting-edge-benchmark".to_string(),
+        "--bundle-path".to_string(),
+        bundle_path,
+        "--warmup".to_string(),
+        warmup.unwrap_or(30).clamp(1, 5_000).to_string(),
+        "--runs".to_string(),
+        runs.unwrap_or(300).clamp(10, 50_000).to_string(),
+        "--idle-power-mw".to_string(),
+        idle.to_string(),
+    ];
+    if let Some(out) = output_json.filter(|value| !value.trim().is_empty()) {
+        args.push("--output-json".to_string());
+        args.push(out);
+    }
+    run_python_bridge_async(args).await
+}
+
+#[tauri::command]
+async fn predict_forecasting_window(
+    study_dir: Option<String>,
+    values: Vec<f64>,
+    perturbation: Option<String>,
+    severity: Option<f64>,
+    horizon_minutes: Option<i64>,
+) -> Result<Value, String> {
+    if values.len() != 12 {
+        return Err(
+            "Exactly 12 five-minute CGM samples (55.0 min elapsed span) are required.".to_string(),
+        );
+    }
+    for (idx, val) in values.iter().enumerate() {
+        if !val.is_finite() || !(*val >= 20.0 && *val <= 600.0) {
+            return Err(format!(
+                "Sample #{} is outside physiological CGM bounds [20, 600] mg/dL.",
+                idx + 1
+            ));
+        }
+    }
+    let pert = perturbation
+        .unwrap_or_else(|| "clean".to_string())
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        pert.as_str(),
+        "clean" | "dropout_locf" | "sensor_noise" | "sensor_delay"
+    ) {
+        return Err("Unsupported perturbation family.".to_string());
+    }
+    let sev = severity.unwrap_or(0.0);
+    if !sev.is_finite() || !(0.0..=180.0).contains(&sev) {
+        return Err("Perturbation severity must be finite and between 0 and 180.".to_string());
+    }
+    let csv_values = values
+        .iter()
+        .map(|val| format!("{val:.4}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut args = vec![
+        "forecasting-predict-window".to_string(),
+        "--values".to_string(),
+        csv_values,
+        "--perturbation".to_string(),
+        pert,
+        "--severity".to_string(),
+        sev.to_string(),
+        "--horizon-minutes".to_string(),
+        horizon_minutes.unwrap_or(30).clamp(5, 180).to_string(),
+    ];
+    if let Some(dir) = study_dir.filter(|value| !value.trim().is_empty()) {
+        args.push("--study-dir".to_string());
+        args.push(dir);
+    }
+    run_python_bridge_async(args).await
+}
+
 #[tauri::command]
 async fn open_path(path: String) -> Result<(), String> {
     open_path_allowlisted(path).await
@@ -1964,7 +2239,13 @@ fn main() {
             load_cgmacros_cohort,
             run_fda_safety_benchmark,
             generate_scientific_visualizations,
-            generate_eucys_playbook
+            generate_eucys_playbook,
+            forecasting_workbench_status,
+            validate_forecasting_dataset,
+            run_forecasting_baselines,
+            run_forecasting_study,
+            benchmark_forecasting_edge,
+            predict_forecasting_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running IINTS-AF Tauri desktop");
@@ -2076,5 +2357,26 @@ mod tests {
             python_bridge_timeout(&["run".to_string()]),
             Duration::from_secs(1_800)
         );
+        assert_eq!(
+            python_bridge_timeout(&["forecasting-status".to_string()]),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            python_bridge_timeout(&["forecasting-train-study".to_string()]),
+            Duration::from_secs(1_800)
+        );
+    }
+
+    #[test]
+    fn forecasting_dataset_kinds_are_explicitly_allowlisted() {
+        assert_eq!(
+            validate_forecasting_dataset_kind("ohiot1dm").unwrap(),
+            "ohiot1dm"
+        );
+        assert_eq!(
+            validate_forecasting_dataset_kind("IINTS_VIRTUAL").unwrap(),
+            "iints_virtual"
+        );
+        assert!(validate_forecasting_dataset_kind("unknown_source").is_err());
     }
 }

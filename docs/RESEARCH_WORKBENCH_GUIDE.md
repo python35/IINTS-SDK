@@ -4,6 +4,8 @@
 
 The IINTS-AF Research Workbench is the native desktop interface for the Python SDK. It helps you run a protocol, inspect its outputs, create reproducibility evidence, and request a local AI review without reimplementing scientific logic in the app.
 
+The updated desktop navigation starts with **Overview → New experiment → Results & insights → Reproducibility**. **Forecasting lab** and **Local AI review** are separate workspaces. Expand **Advanced research** for foundation models, research tools, the scientific portfolio, and evidence sources. Quick jump and keyboard shortcuts also open that group when selecting one of its tools. Subtle navigation and activity animations follow the operating system's reduced-motion preference. Older screenshots below use the previous labels.
+
 !!! warning "Research scope"
     IINTS-AF is research and education software. It is not a medical device and must not be used for diagnosis, insulin dosing, treatment decisions, or real-time patient care.
 

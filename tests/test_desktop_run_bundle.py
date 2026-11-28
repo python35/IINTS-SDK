@@ -119,8 +119,9 @@ def test_reopen_sanitizes_nested_paths_and_malformed_lists(run, tmp_path):
     prepare_run_bundle(run, auto_prepare=False)
     external = tmp_path / "outside.pdf"
     external.write_text("not part of the run")
-    link = run.output_dir / "linked.pdf"
-    link.symlink_to(external)
+    # Test malformed metadata and external paths without requiring Windows
+    # developer-mode privileges. Symlink escape has its own test below.
+    link = external
     manifest = run.output_dir / "desktop_run_bundle.json"
     payload = json.loads(manifest.read_text())
     payload.update(artifacts=None, steps={}, report_pdf=str(link), output_dir=str(tmp_path))
@@ -134,3 +135,21 @@ def test_reopen_sanitizes_nested_paths_and_malformed_lists(run, tmp_path):
     assert reopened["mdmp"]["certificate_path"] is None
     assert "private_key_path" not in reopened["mdmp"]
     assert reopened["academic_bundle"]["audit_json"] is None
+
+
+def test_reopen_rejects_symlink_escape(run, tmp_path):
+    prepare_run_bundle(run, auto_prepare=False)
+    external = tmp_path / "outside.pdf"
+    external.write_text("outside this run")
+    link = run.output_dir / "linked.pdf"
+    try:
+        link.symlink_to(external)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Creating symlinks requires Windows developer mode or elevation")
+        raise
+    manifest = run.output_dir / "desktop_run_bundle.json"
+    payload = json.loads(manifest.read_text())
+    payload["report_pdf"] = str(link)
+    manifest.write_text(json.dumps(payload))
+    assert load_run_bundle(run.results_csv)["report_pdf"] is None

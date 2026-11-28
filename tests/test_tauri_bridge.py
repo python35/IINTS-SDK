@@ -247,6 +247,7 @@ def test_tauri_bridge_lists_evidence_connectors() -> None:
     keys = {connector["key"] for connector in connectors}
     assert {
         "alphafold-db",
+        "alphagenome",
         "ensembl-vep-alphamissense",
         "open-targets",
         "reactome",
@@ -426,3 +427,141 @@ def test_tauri_bridge_exports_academic_bundle(tmp_path: Path) -> None:
     assert data["readiness_status"] == "ready"  # type: ignore[index]
     assert Path(data["ro_crate_metadata"]).is_file()  # type: ignore[index,arg-type]
     assert data["medical_device"] is False  # type: ignore[index]
+
+
+def test_tauri_bridge_alphagenome_commands(tmp_path: Path) -> None:
+    status_payload = _bridge("alphagenome-status")
+    assert status_payload["ok"] is True
+    assert status_payload["data"]["engine"] == "Google AlphaGenome"  # type: ignore[index]
+    assert status_payload["data"]["medical_device"] is False  # type: ignore[index]
+
+    genes_payload = _bridge("alphagenome-genes")
+    assert genes_payload["ok"] is True
+    genes = genes_payload["data"]["genes"]  # type: ignore[index]
+    assert any(item["gene_symbol"] == "INS" for item in genes)
+
+    query_payload = _bridge(
+        "alphagenome-query",
+        "--variant",
+        "chr11:2160494:C>T",
+        "--output-dir",
+        str(tmp_path),
+        "--offline",
+    )
+    assert query_payload["ok"] is True
+    q_data = query_payload["data"]
+    assert q_data["query_mode"] == "atlas_link_only"  # type: ignore[index]
+    assert Path(q_data["evidence_json"]).is_file()  # type: ignore[index,arg-type]
+    assert q_data["medical_device"] is False  # type: ignore[index]
+
+
+def test_tauri_bridge_forecasting_workbench_commands(tmp_path: Path) -> None:
+    study_dir = tmp_path / "fc_study"
+
+    # 1. Empty study folder must honestly report study_loaded=False without fabricated scores
+    empty_status = _bridge("forecasting-status", "--study-dir", str(study_dir))
+    assert empty_status["ok"] is True
+    assert empty_status["data"]["study_loaded"] is False  # type: ignore[index]
+    assert empty_status["data"]["clinical_use"] is False  # type: ignore[index]
+    assert empty_status["data"]["medical_device"] is False  # type: ignore[index]
+
+    # 2. OhioT1DM without an explicit local XML path must fail cleanly (never substitute synthetic)
+    missing_ohio = _bridge("forecasting-validate-data", "--dataset", "ohiot1dm")
+    assert missing_ohio["ok"] is False
+    assert "OhioT1DM" in str(missing_ohio["error"])
+
+    # 3. Validate virtual dataset and embargoed split counts
+    val_payload = _bridge(
+        "forecasting-validate-data",
+        "--dataset",
+        "iints_virtual",
+        "--virtual-subjects",
+        "4",
+        "--seed",
+        "42",
+    )
+    assert val_payload["ok"] is True
+    v_data = val_payload["data"]
+    assert v_data["quality"]["is_synthetic"] is True  # type: ignore[index]
+    assert v_data["window_spec"]["n_input_samples"] == 12  # type: ignore[index]
+    assert v_data["window_spec"]["elapsed_span_minutes"] == 55.0  # type: ignore[index]
+    assert v_data["split_counts"]["embargo_purged"] > 0  # type: ignore[index]
+
+    # 3b. Run Phase 2 baselines only
+    base_dir = tmp_path / "fc_phase2"
+    base_payload = _bridge(
+        "forecasting-run-baselines",
+        "--dataset",
+        "iints_virtual",
+        "--output-dir",
+        str(base_dir),
+        "--virtual-subjects",
+        "4",
+        "--seed",
+        "42",
+    )
+    assert base_payload["ok"] is True
+    assert base_payload["data"]["study_mode"] == "phase2_baselines"  # type: ignore[index]
+    assert len(base_payload["data"]["summary_table"]) == 2  # type: ignore[index]
+
+
+def test_tauri_bridge_neural_forecasting_commands(tmp_path: Path) -> None:
+    pytest.importorskip("torch", reason="Neural training requires the optional PyTorch engine")
+    study_dir = tmp_path / "fc_study"
+    # Run full mini study (Persistence, Ridge, GRU, TCN + robustness + ONNX/edge export)
+    train_payload = _bridge(
+        "forecasting-train-study",
+        "--dataset",
+        "iints_virtual",
+        "--output-dir",
+        str(study_dir),
+        "--virtual-subjects",
+        "4",
+        "--seeds",
+        "11",
+        "--epochs",
+        "2",
+    )
+    assert train_payload["ok"] is True
+    t_data = train_payload["data"]
+    assert t_data["study_loaded"] is True  # type: ignore[index]
+    assert t_data["is_synthetic"] is True  # type: ignore[index]
+    assert t_data["clinical_use"] is False  # type: ignore[index]
+    assert len(t_data["summary_table"]) >= 2  # type: ignore[index]
+    assert len(t_data["registry_entries"]) >= 2  # type: ignore[index]
+    assert len(t_data["edge_bundles"]) >= 2  # type: ignore[index]
+    assert Path(t_data["report_md_path"]).is_file()  # type: ignore[index,arg-type]
+
+    # 5. Evaluate 12-sample CGM window with 15-min dropout+LOCF perturbation
+    pred_payload = _bridge(
+        "forecasting-predict-window",
+        "--study-dir",
+        str(study_dir),
+        "--values",
+        "118,122,128,136,145,154,163,171,178,184,189,193",
+        "--perturbation",
+        "dropout_locf",
+        "--severity",
+        "15",
+    )
+    assert pred_payload["ok"] is True
+    p_data = pred_payload["data"]
+    assert p_data["used_registry"] is True  # type: ignore[index]
+    assert p_data["clinical_use"] is False  # type: ignore[index]
+    assert p_data["input_quality"] == "locf_imputed"  # type: ignore[index]
+    assert all(item["clinical_use"] is False for item in p_data["predictions"])  # type: ignore[index]
+
+    # 6. Benchmark exported .iints_edge.json bundle
+    bundle_path = t_data["edge_bundles"][0]  # type: ignore[index]
+    edge_payload = _bridge(
+        "forecasting-edge-benchmark",
+        "--bundle-path",
+        str(bundle_path),
+        "--warmup",
+        "3",
+        "--runs",
+        "20",
+    )
+    assert edge_payload["ok"] is True
+    assert edge_payload["data"]["clinical_use"] is False  # type: ignore[index]
+    assert edge_payload["data"]["benchmark"]["median_latency_ms"] >= 0.0  # type: ignore[index]

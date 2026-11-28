@@ -348,12 +348,22 @@ def _add_time_metrics(metrics: dict[str, str], df: Any, time_col: str) -> None:
     """Add duration and cadence only when their units can be determined safely."""
 
     import pandas as pd
+    import math
 
     numeric = pd.to_numeric(df[time_col], errors="coerce").dropna()
     minute_columns = {"time_minutes", "minute", "minutes"}
     if time_col.lower() in minute_columns and not numeric.empty:
         duration = float(numeric.max() - numeric.min())
-        metrics["Duration"] = f"{duration:.1f} min"
+        duration_valid = True
+        if time_col.lower() == "time_minutes" and "interval_end_minutes" in df.columns:
+            starts = pd.to_numeric(df[time_col], errors="coerce")
+            ends = pd.to_numeric(df["interval_end_minutes"], errors="coerce")
+            duration_valid = bool(starts.notna().all() and ends.notna().all()
+                and (ends > starts).all() and math.isfinite(float(ends.max()))
+                and math.isfinite(float(starts.min())))
+            if duration_valid:
+                duration = float(ends.max() - starts.min())
+        metrics["Duration"] = f"{duration:.1f} min" if duration_valid else "Unavailable (invalid interval bounds)"
         intervals = numeric.sort_values().diff().dropna()
         intervals = intervals[intervals > 0]
         if not intervals.empty:

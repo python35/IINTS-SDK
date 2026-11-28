@@ -45,14 +45,15 @@ EDGE_CASES = [
 def _run_js(pairs: list[tuple[float, float]]) -> list[str]:
     script = textwrap.dedent(
         f"""
-        import {{ clarkeZone }} from "file://{SCIENCE_JS}";
-        const pairs = {json.dumps(pairs)};
+        import {{ clarkeZone }} from {json.dumps(SCIENCE_JS.resolve().as_uri())};
+        import {{ readFileSync }} from "node:fs";
+        const pairs = JSON.parse(readFileSync(0, "utf8"));
         console.log(JSON.stringify(pairs.map(([r, p]) => clarkeZone(r, p))));
         """
     )
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", script],
-        capture_output=True, text=True, timeout=60, check=True,
+        input=json.dumps(pairs), capture_output=True, text=True, timeout=60, check=True,
     )
     return json.loads(proc.stdout)
 

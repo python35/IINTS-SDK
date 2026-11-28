@@ -5,48 +5,80 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>IINTS-AF Research Workbench</title>
     <link rel="icon" type="image/png" href="./app-mark.png" />
-    <link rel="stylesheet" href="./styles.css?v=workbench-flow-1" />
+    <link rel="stylesheet" href="./styles.css?v=workbench-studio-3" />
   </head>
   <body>
     <a class="skip-link" href="#workspace-content">Skip to workspace content</a>
     <div class="app-shell">
       <aside class="app-sidebar">
         <div class="brand-block">
-          <span class="brand-wordmark">IINTS-AF</span>
+          <div class="brand-top-row">
+            <span class="brand-wordmark">IINTS-AF</span>
+            <span class="brand-edition">Workbench</span>
+          </div>
+          <span class="brand-subline">Simulation &amp; research studio</span>
         </div>
 
         <nav class="workspace-nav" aria-label="Research workbench modules">
-          <p class="nav-section-label">Core workflow</p>
+          <p class="nav-section-label">Workspace</p>
           <button class="nav-item is-active" data-view="overview" aria-current="page">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
             <span>Overview</span>
+            <kbd class="nav-kbd">1</kbd>
           </button>
           <button class="nav-item" data-view="run">
-            <span>Run protocols</span>
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><polygon points="4,2.5 13,8 4,13.5"/></svg>
+            <span>New experiment</span>
+            <kbd class="nav-kbd">2</kbd>
           </button>
           <button class="nav-item" data-view="results">
-            <span>Inspect results</span>
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><polyline points="2,11 5.5,7 8.5,9.5 14,3.5"/><line x1="2" y1="13.5" x2="14" y2="13.5"/></svg>
+            <span>Results &amp; insights</span>
+            <kbd class="nav-kbd">3</kbd>
           </button>
           <button class="nav-item" data-view="reproducibility">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2L13 4.2V8c0 3.1-2.1 5.2-5 6.2C5.1 13.2 3 11.1 3 8V4.2L8 2Z"/></svg>
             <span>Reproducibility</span>
+            <kbd class="nav-kbd">4</kbd>
           </button>
-          <p class="nav-section-label nav-section-secondary">Interpretation</p>
+          <p class="nav-section-label nav-section-secondary">Modeling &amp; AI</p>
+          <button class="nav-item" data-view="forecasting">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="10.5" r="1.5"/><circle cx="8" cy="6" r="1.5"/><circle cx="12.5" cy="4" r="1.5"/><path d="M4.8 9.4L6.8 7.2M9.4 5.4L11.1 4.6"/></svg>
+            <span>Forecasting lab</span>
+            <kbd class="nav-kbd">5</kbd>
+          </button>
           <button class="nav-item" data-view="ai">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10v7H6.5L3 13V3.5Z"/></svg>
             <span>Local AI review</span>
+            <kbd class="nav-kbd">6</kbd>
           </button>
+          <details class="nav-toolbox" id="nav-toolbox">
+          <summary>Advanced research <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6 3 3 3-3"/></svg></summary>
+          <div class="nav-toolbox-items">
           <button class="nav-item" data-view="foundation">
-            <span>Foundation AI & Visualizer</span>
-          </button>
-          <button class="nav-item" data-view="eucys">
-            <span>Scientific Portfolio</span>
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="3" rx="1"/><rect x="2" y="8" width="12" height="5" rx="1"/></svg>
+            <span>Foundation models</span>
+            <kbd class="nav-kbd">7</kbd>
           </button>
           <button class="nav-item" data-view="research">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h4M7 2v4.2L3.5 12.5A1 1 0 0 0 4.4 14h7.2a1 1 0 0 0 .9-1.5L9 6.2V2"/></svg>
             <span>Research tools</span>
+            <kbd class="nav-kbd">8</kbd>
+          </button>
+          <button class="nav-item" data-view="eucys">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h6l3 3v9H4V2Z"/><path d="M10 2v3h3"/></svg>
+            <span>Scientific portfolio</span>
+            <kbd class="nav-kbd">9</kbd>
           </button>
           <button class="nav-item" data-view="evidence">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><path d="M8 2.5c1.7 1.6 1.7 9.4 0 11"/></svg>
             <span>Evidence sources</span>
           </button>
+          </div>
+          </details>
           <p class="nav-section-label nav-section-secondary">Application</p>
           <button class="nav-item" data-view="settings">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"/></svg>
             <span>Settings</span>
           </button>
         </nav>
@@ -67,22 +99,81 @@
             </p>
           </div>
           <div class="header-status" aria-live="polite">
+            <div class="header-toolbar">
+              <button id="cmd-palette-open-btn" class="cmd-trigger-btn" type="button" title="Open quick navigation and actions (Ctrl+K)">
+                <span>Quick jump</span>
+                <kbd>Ctrl+K</kbd>
+              </button>
+              <button id="guide-btn" class="text-button" type="button">User guide</button>
+            </div>
             <span class="status-label">Python research engine</span>
             <span class="status-line"><span class="status-dot" id="sdk-status-dot" aria-hidden="true"></span><span id="sdk-status">Not checked yet</span></span>
-            <button id="guide-btn" class="text-button">User guide</button>
           </div>
         </header>
 
     <main class="layout" id="workspace-content">
       <section class="panel welcome-panel" data-view-panel="overview">
-        <div class="panel-heading"><h2>Research workspace</h2><span class="muted">Local experiments</span></div>
         <div class="welcome-body">
-          <div><h3>From a protocol to a complete research record.</h3>
-            <p>Choose a scenario. The workbench prepares the glucose curve, PDF report, data-contract check and reproducibility files together.</p>
-            <div class="button-row"><button id="new-run-btn" class="primary">New experiment</button><button id="resume-result-btn" disabled>Open latest result</button></div>
+          <div class="welcome-intro">
+            <span class="welcome-label"><span aria-hidden="true"></span>Your local research studio</span>
+            <h2>Start an experiment.<br />Understand the results.</h2>
+            <p>Run a reproducible simulation, explore the glucose response, and keep the evidence together.</p>
+            <div class="button-row"><button id="new-run-btn" class="primary">New experiment <span aria-hidden="true">&rarr;</span></button><button id="resume-result-btn" disabled>Continue latest run</button></div>
+            <span class="welcome-footnote">Local execution <span aria-hidden="true">·</span> Explicit seeds <span aria-hidden="true">·</span> Traceable outputs</span>
           </div>
-          <ol class="workflow-outline"><li><strong>Select a protocol</strong><span>A fixed scenario and repeatable seed.</span></li><li><strong>Run and prepare</strong><span>Calculation, checks and reports in one flow.</span></li><li><strong>Review and share</strong><span>One results page with every generated file.</span></li></ol>
+          <ol class="workflow-outline" aria-label="Experiment workflow">
+            <li><span class="workflow-step-index" aria-hidden="true">01</span><div><strong>Choose a protocol</strong><span>Set your scenario, seed and output folder.</span></div></li>
+            <li><span class="workflow-step-index" aria-hidden="true">02</span><div><strong>Explore the response</strong><span>Review curves, metrics and patient compartments.</span></div></li>
+            <li><span class="workflow-step-index" aria-hidden="true">03</span><div><strong>Keep the evidence</strong><span>Export the report and reproducibility package.</span></div></li>
+          </ol>
         </div>
+        <div class="section-caption"><h3>Workspace status</h3><span>Live from your local engine</span></div>
+        <div class="overview-kpi-grid">
+          <div class="overview-kpi-card">
+            <span class="overview-kpi-label">Research Engine</span>
+            <strong class="overview-kpi-value" id="ov-kpi-engine">Checking...</strong>
+            <span class="overview-kpi-sub" id="ov-kpi-engine-sub">Verifying desktop bridge API</span>
+          </div>
+          <div class="overview-kpi-card">
+            <span class="overview-kpi-label">Simulation Protocols</span>
+            <strong class="overview-kpi-value" id="ov-kpi-protocols">—</strong>
+            <span class="overview-kpi-sub" id="ov-kpi-protocols-sub">Deterministic in-silico scenarios</span>
+          </div>
+          <div class="overview-kpi-card">
+            <span class="overview-kpi-label">Saved Runs</span>
+            <strong class="overview-kpi-value" id="ov-kpi-runs">0</strong>
+            <span class="overview-kpi-sub" id="ov-kpi-runs-sub">In active output directory</span>
+          </div>
+          <div class="overview-kpi-card">
+            <span class="overview-kpi-label">Forecasting &amp; Edge</span>
+            <strong class="overview-kpi-value" id="ov-kpi-forecasting">Not checked</strong>
+            <span class="overview-kpi-sub" id="ov-kpi-forecasting-sub">Runtime availability has not been verified</span>
+          </div>
+        </div>
+        <div class="section-caption"><h3>Research tools</h3><span>Choose a workspace</span></div>
+        <div class="quick-module-grid" aria-label="Direct workspace launchers">
+          <button id="ov-jump-run-btn" class="quick-module-card" type="button">
+            <span class="quick-module-tag">Simulation <span aria-hidden="true">↗</span></span>
+            <strong>Protocol library</strong>
+            <span>Choose and run a reproducible scenario.</span>
+          </button>
+          <button id="ov-jump-forecasting-btn" class="quick-module-card" type="button">
+            <span class="quick-module-tag">Modeling <span aria-hidden="true">↗</span></span>
+            <strong>Forecasting lab</strong>
+            <span>Compare prediction models and test robustness.</span>
+          </button>
+          <button id="ov-jump-results-btn" class="quick-module-card" type="button">
+            <span class="quick-module-tag">Analysis <span aria-hidden="true">↗</span></span>
+            <strong>Results &amp; physiology</strong>
+            <span>Explore glucose traces and the patient model.</span>
+          </button>
+          <button id="ov-jump-research-btn" class="quick-module-card" type="button">
+            <span class="quick-module-tag">Advanced <span aria-hidden="true">↗</span></span>
+            <strong>Research references</strong>
+            <span>Inspect biological and mechanistic evidence.</span>
+          </button>
+        </div>
+        <div class="section-caption recent-caption"><h3>Recent experiments</h3></div>
         <p id="workspace-summary" class="workspace-summary">Checking your workspace...</p>
         <div id="recent-runs" class="history-list"></div>
       </section>
@@ -314,7 +405,7 @@
           <div class="button-row"><button id="result-folder-btn" class="quiet">Show run folder</button><button id="result-ai-btn" class="quiet">Review with local AI</button><button id="result-package-btn" class="quiet">Reproducibility details</button></div>
         </div>
         <details id="result-source-controls" class="result-source-controls" open>
-          <summary>Choose another CSV or inspect data-contract details</summary>
+          <summary>Data source &amp; validation</summary>
         <div class="panel-heading">
           <div>
             <h2>Result data</h2>
@@ -1012,6 +1103,235 @@
         <pre id="foundation-status" class="status-box compact">Select measured input and trained weights to begin. No benchmark result is preloaded.</pre>
       </section>
 
+      <section class="panel forecasting-panel" data-view-panel="forecasting" hidden>
+        <div class="panel-heading">
+          <div>
+            <h2>Neural glucose forecasting &amp; Jetson edge workbench</h2>
+          </div>
+          <p>Embargoed univariate CGM baselines, PyTorch GRU/TCN, fault robustness, and ONNX Runtime parity.</p>
+        </div>
+
+        <p class="muted">
+          Evaluates strictly causal 12-sample five-minute CGM windows (55.0 min elapsed span) predicting +30 min glucose
+          under target-to-input embargoing. Research predictions carry <code>clinical_use=false</code> and are never connected
+          to insulin delivery or treatment logic. Synthetic software-validation runs and official OhioT1DM runs remain strictly separated.
+        </p>
+
+        <div class="foundation-metrics-grid">
+          <div class="metric-card">
+            <span class="metric-title">Benchmark tier</span>
+            <span class="metric-value" id="fc-metric-tier">Not loaded</span>
+            <small class="metric-sub" id="fc-metric-tier-sub">Select or run a study folder</small>
+          </div>
+          <div class="metric-card">
+            <span class="metric-title">Local ML / Edge stack</span>
+            <span class="metric-value" id="fc-metric-runtime">Checking...</span>
+            <small class="metric-sub" id="fc-metric-runtime-sub">PyTorch · ONNX · ONNX Runtime</small>
+          </div>
+          <div class="metric-card">
+            <span class="metric-title">Best held-out MAE</span>
+            <span class="metric-value" id="fc-metric-best-model">Not loaded</span>
+            <small class="metric-sub" id="fc-metric-best-sub">Subject-level paired protocol</small>
+          </div>
+          <div class="metric-card">
+            <span class="metric-title">Batch-1 ONNX latency</span>
+            <span class="metric-value" id="fc-metric-edge-p50">Not run</span>
+            <small class="metric-sub" id="fc-metric-edge-sub">Numerical parity vs PyTorch</small>
+          </div>
+        </div>
+
+        <div class="subsection-heading">
+          <h3>Study workspace, dataset gate &amp; multi-seed training</h3>
+          <span>Chronological validation split with strict embargo purge; never substitutes synthetic data for OhioT1DM</span>
+        </div>
+
+        <div class="academic-fields">
+          <div class="field-control academic-run-field">
+            <label for="forecasting-study-dir">Study output &amp; Model Registry folder</label>
+            <div class="path-picker">
+              <input id="forecasting-study-dir" value="results/neural_forecasting_v1" spellcheck="false" />
+              <button id="forecasting-study-dir-browse-btn" type="button">Choose folder...</button>
+            </div>
+            <small class="field-help">Loads existing CSV/ONNX/Registry artifacts if present, or writes new runs here.</small>
+          </div>
+
+          <label>
+            Benchmark dataset source
+            <select id="forecasting-dataset">
+              <option value="iints_virtual">IINTS Virtual Cohort (explicit synthetic validation)</option>
+              <option value="ohiot1dm">Official OhioT1DM XML folder (primary human benchmark)</option>
+              <option value="carelink">CareLink CSV export (personal exploratory only)</option>
+            </select>
+          </label>
+
+          <label>
+            Prediction horizon (minutes)
+            <select id="forecasting-horizon">
+              <option value="15">15 minutes (3 steps)</option>
+              <option value="30" selected>30 minutes (6 steps — primary)</option>
+              <option value="60">60 minutes (12 steps)</option>
+            </select>
+          </label>
+
+          <div class="field-control academic-run-field">
+            <label for="forecasting-data-path">Local OhioT1DM XML folder or CareLink CSV</label>
+            <div class="path-picker">
+              <input id="forecasting-data-path" placeholder="Required when dataset is OhioT1DM or CareLink; unused for IINTS Virtual Cohort" spellcheck="false" />
+              <button id="forecasting-data-path-browse-btn" type="button">Choose source...</button>
+            </div>
+          </div>
+
+          <label>
+            Virtual cohort subjects (synthetic mode only)
+            <input id="forecasting-virtual-subjects" type="number" min="2" max="200" value="12" />
+          </label>
+
+          <label>
+            Random seeds (multi-seed neural mean ± SD)
+            <input id="forecasting-seeds" value="11,23,42,67,89" spellcheck="false" />
+          </label>
+
+          <label>
+            Max PyTorch epochs (early stopping on validation MAE)
+            <input id="forecasting-epochs" type="number" min="1" max="500" value="35" />
+          </label>
+
+          <div class="fc-inline-checks">
+            <label class="checkbox-field">
+              <input id="forecasting-include-robustness" type="checkbox" checked />
+              <span>Run 10-condition CGM fault robustness benchmark (dropout, colored noise, delay)</span>
+            </label>
+            <label class="checkbox-field">
+              <input id="forecasting-include-edge" type="checkbox" checked />
+              <span>Export ONNX opset-17 bundles &amp; verify batch-size-1 numerical parity</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="forecasting-load-study-btn">Load saved study</button>
+          <button id="forecasting-validate-btn">Validate dataset &amp; splits</button>
+          <button id="forecasting-baselines-btn">Run Phase 2 baselines (Persistence + Ridge)</button>
+          <button id="forecasting-train-study-btn" class="primary">Run full multi-seed neural &amp; edge study</button>
+          <button id="forecasting-open-report-btn" disabled>Open Markdown report</button>
+          <button id="forecasting-open-dashboard-btn" disabled>Open 4-panel figure</button>
+          <button id="forecasting-reveal-study-btn" disabled>Reveal study folder</button>
+        </div>
+
+        <pre id="forecasting-status" class="status-box compact" aria-live="polite">Checking stored forecasting artifacts and local PyTorch/ONNX capabilities...</pre>
+
+        <div class="subsection-heading">
+          <h3>Interactive evaluation plots &amp; 12-sample CGM fault sandbox</h3>
+          <span>Immediate rendering from deterministic study CSVs and SHA-256 verified checkpoints</span>
+        </div>
+
+        <div class="chart-tab-bar">
+          <button class="chart-tab-btn is-active" data-fc-chart="accuracy">Clean &amp; glycemic-range MAE</button>
+          <button class="chart-tab-btn" data-fc-chart="robustness">CGM dropout, noise &amp; delay</button>
+          <button class="chart-tab-btn" data-fc-chart="sandbox">12-sample CGM fault sandbox</button>
+          <button class="chart-tab-btn" data-fc-chart="edge">Batch-size-1 edge latency</button>
+        </div>
+
+        <div id="forecasting-sandbox-controls" class="fc-sandbox-controls" hidden>
+          <div class="academic-fields">
+            <label>
+              Trajectory preset (55.0 min span)
+              <select id="forecasting-window-preset">
+                <option value="rising_postmeal">Post-meal rise (118 → 193 mg/dL)</option>
+                <option value="falling_hypo_approach">Rapid fall toward hypoglycemia (132 → 69 mg/dL)</option>
+                <option value="stable_euglycemia">Stable euglycemia (111 → 116 mg/dL)</option>
+                <option value="custom">Custom 12 readings</option>
+              </select>
+            </label>
+            <label>
+              Simulated CGM sensor fault
+              <select id="forecasting-window-perturbation">
+                <option value="clean:0">Clean unperturbed sensor</option>
+                <option value="dropout_locf:15">15 min signal dropout + LOCF</option>
+                <option value="dropout_locf:30">30 min signal dropout + LOCF</option>
+                <option value="sensor_noise:10">Colored AR(1) noise (SD 10 mg/dL)</option>
+                <option value="sensor_delay:10">10 min delayed sensor lag</option>
+                <option value="sensor_delay:15">15 min delayed sensor lag</option>
+              </select>
+            </label>
+            <div class="field-control academic-run-field">
+              <label for="forecasting-window-values">12 five-minute CGM values [t-55, ..., t] in mg/dL</label>
+              <div class="path-picker">
+                <input id="forecasting-window-values" value="118, 122, 128, 136, 145, 154, 163, 171, 178, 184, 189, 193" spellcheck="false" />
+                <button id="forecasting-predict-window-btn" class="primary" type="button">Evaluate window</button>
+              </div>
+              <small class="field-help">Read-only research estimate (<code>clinical_use=false</code>); compares clean vs perturbed forecast per checkpoint.</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="chart-viewport">
+          <div class="chart-canvas-container">
+            <canvas id="forecasting-chart-canvas" width="900" height="400"></canvas>
+          </div>
+          <div class="chart-explanation" id="forecasting-chart-explanation">
+            <h3>Held-out forecasting comparison</h3>
+            <p>Load or execute a study folder to plot stored model accuracy, CGM fault degradation, interactive 12-sample forecasts, and batch-size-1 ONNX latency.</p>
+          </div>
+        </div>
+
+        <div class="subsection-heading">
+          <h3>Verifiable benchmark &amp; registry tables</h3>
+          <span>All tables are copyable and reflect exact CSV/Registry records on disk</span>
+        </div>
+
+        <div class="chart-tab-bar">
+          <button class="chart-tab-btn is-active" data-fc-table="summary">Held-out test summary</button>
+          <button class="chart-tab-btn" data-fc-table="paired">Paired Wilcoxon &amp; 95% CI</button>
+          <button class="chart-tab-btn" data-fc-table="glycemic">Glycemic strata (&lt;70 / 70–180 / &gt;180)</button>
+          <button class="chart-tab-btn" data-fc-table="robustness">CGM fault robustness</button>
+          <button class="chart-tab-btn" data-fc-table="registry">Model Registry (SHA-256)</button>
+          <button class="chart-tab-btn" data-fc-table="edge">Edge parity &amp; latency</button>
+        </div>
+
+        <p id="forecasting-table-caption" class="muted">Held-out test metrics across Persistence, Ridge, GRU, and Causal TCN.</p>
+        <div class="fc-table-scroll">
+          <table id="forecasting-evidence-table"></table>
+        </div>
+
+        <div class="subsection-heading">
+          <h3>NVIDIA Jetson Orin Nano Super — Local edge benchmark &amp; deployment commands</h3>
+          <span>Batch-size-1 P50/P95/P99 latency, Peak RSS, ONNX parity, and optional tegrastats VDD_IN telemetry</span>
+        </div>
+
+        <div class="academic-fields">
+          <div class="field-control academic-run-field">
+            <label for="forecasting-edge-bundle">Exported edge artifact (.iints_edge.json or .onnx)</label>
+            <div class="path-picker">
+              <input id="forecasting-edge-bundle" placeholder="Choose an exported .iints_edge.json or .onnx artifact" spellcheck="false" />
+              <button id="forecasting-edge-bundle-browse-btn" type="button">Choose bundle...</button>
+            </div>
+          </div>
+          <label>
+            Timed batch-size-1 runs
+            <input id="forecasting-edge-runs" type="number" min="10" max="50000" value="300" />
+          </label>
+          <label>
+            Idle baseline power (mW, optional Jetson VDD_IN subtraction)
+            <input id="forecasting-edge-idle-mw" type="number" min="0" max="100000" step="50" value="0" />
+          </label>
+        </div>
+
+        <div class="button-row">
+          <button id="forecasting-edge-bench-btn" class="primary">Run batch-size-1 edge benchmark</button>
+        </div>
+
+        <div class="code-panel">
+          <div class="code-panel-header">
+            <span>Jetson Orin Nano TensorRT FP16 &amp; localhost research worker commands</span>
+            <button id="forecasting-edge-copy-cmd-btn" class="copy-action" type="button">Copy commands</button>
+          </div>
+          <pre id="forecasting-edge-commands" class="status-box compact">Select or benchmark an .iints_edge.json bundle to generate exact trtexec --fp16 and localhost worker commands.</pre>
+        </div>
+
+        <pre id="forecasting-edge-status" class="status-box compact">No standalone edge benchmark executed in this session yet.</pre>
+      </section>
+
       <section class="panel portfolio-panel" data-view-panel="eucys" hidden>
         <div class="panel-heading">
           <div>
@@ -1053,12 +1373,32 @@
     </main>
 
         <footer>
-          <span>IINTS-AF Research Workbench</span>
-          <span>Deterministic SDK outputs remain the source of truth.</span>
+          <div class="footer-cluster">
+            <span id="footer-engine-pill" class="footer-pill">Engine checking</span>
+            <span id="footer-workspace-path" class="footer-pill">~/IINTS-Tauri-Runs</span>
+            <span class="footer-scope">Research only</span>
+          </div>
+          <div class="footer-cluster">
+            <span><code>Ctrl+K</code> Quick jump</span>
+          </div>
         </footer>
       </div>
     </div>
 
-    <script type="module" src="./main.js?v=workbench-12"></script>
+    <div id="command-palette-backdrop" class="cmd-palette-backdrop" hidden role="dialog" aria-modal="true" aria-label="Workbench quick navigation and actions">
+      <div class="cmd-palette-dialog">
+        <div class="cmd-palette-header">
+          <input id="command-palette-input" type="search" placeholder="Jump to a workspace or trigger a research action..." spellcheck="false" autocomplete="off" />
+          <button id="command-palette-close-btn" type="button">Esc</button>
+        </div>
+        <div id="command-palette-list" class="cmd-palette-list" role="listbox"></div>
+        <div class="cmd-palette-footer">
+          <span>↑↓ Navigate · Enter Execute</span>
+          <span>IINTS-AF Research Workbench</span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./main.js?v=workbench-pro-2"></script>
   </body>
 </html>

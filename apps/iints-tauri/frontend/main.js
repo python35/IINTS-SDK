@@ -122,13 +122,13 @@ const VIEW_METADATA = {
   },
   run: {
     eyebrow: "Experiment",
-    title: "Protocols and runs",
-    description: "Select a scenario. Calculation, reports and research records follow automatically."
+    title: "New experiment",
+    description: "Choose a protocol, check the settings, then run your simulation."
   },
   results: {
     eyebrow: "Analysis",
-    title: "Results review",
-    description: "Inspect generated metrics, glucose trajectories, tabular output, and MDMP evidence."
+    title: "Results & insights",
+    description: "Explore the glucose response, inspect the patient model, and review your evidence."
   },
   reproducibility: {
     eyebrow: "Research record",
@@ -139,6 +139,11 @@ const VIEW_METADATA = {
     eyebrow: "Local assistant",
     title: "AI-supported interpretation",
     description: "Use a local Ollama model to summarize outputs; deterministic SDK results remain authoritative."
+  },
+  forecasting: {
+    eyebrow: "Forecasting & Edge",
+    title: "Forecasting lab",
+    description: "Compare glucose prediction models, test sensor faults, and evaluate edge deployment."
   },
   research: {
     eyebrow: "Methods",
@@ -172,6 +177,8 @@ async function loadViewData(view) {
     await Promise.allSettled([loadWorkflows(), loadHistory()]);
   } else if (view === "ai") {
     await listAiModels();
+  } else if (view === "forecasting") {
+    await loadForecastingWorkbench();
   } else if (view === "foundation") {
     renderFoundationChart(activeChartTab);
   } else if (view === "research") {
@@ -204,6 +211,8 @@ function setActiveView(view, focusHeading = true) {
     button.classList.toggle("is-active", active);
     if (active) {
       button.setAttribute("aria-current", "page");
+      // Keyboard shortcuts and quick jump can select a tool inside the closed group.
+      button.closest?.("details.nav-toolbox")?.setAttribute("open", "");
     } else {
       button.removeAttribute("aria-current");
     }
@@ -214,13 +223,16 @@ function setActiveView(view, focusHeading = true) {
   setText("view-description", metadata.description);
   document.title = `${metadata.title} | IINTS-AF`;
   if (focusHeading) {
-    window.scrollTo({ top: 0, behavior: "auto" });
+    $("workspace-content").scrollTo?.({ top: 0, behavior: "auto" });
+    $("view-title").setAttribute("tabindex", "-1");
+    $("view-title").focus({ preventScroll: true });
   }
   void loadViewData(view);
 }
 
 function initializeNavigation() {
   document.querySelectorAll("[data-view]").forEach((button) => {
+    button.setAttribute("title", button.textContent.trim().replace(/\s+/g, " "));
     button.addEventListener("click", () => setActiveView(button.dataset.view));
   });
   setActiveView("overview", false);
@@ -313,11 +325,17 @@ function applyWorkbenchSettings(settings) {
   $("settings-auto-ai").checked = settings.autoAi;
   $("run-auto-prepare").checked = settings.autoPrepare;
   $("run-auto-ai").checked = settings.autoAi;
+  setText("footer-workspace-path", settings.outputDir);
+}
+
+function seedInputValue(id) {
+  const raw = String($(id).value ?? "").trim();
+  return raw ? Number(raw) : Number.NaN;
 }
 
 function collectSettingsForm() {
   const outputDir = $("settings-output-dir").value.trim();
-  const seed = Number($("settings-seed").value);
+  const seed = seedInputValue("settings-seed");
   const aiModel = $("settings-ai-model").value.trim();
   const aiHost = $("settings-ai-host").value.trim();
   if (!outputDir) throw new Error("Default output folder is required.");
@@ -570,6 +588,9 @@ async function loadStatus() {
     setText("engine-readiness", engineCompatible ? "Ready to run. Optional tools are listed below." : "Update the Python engine in Settings.");
     setText("settings-sdk-version", status.sdk_version || "Unknown");
     setText("settings-python-path", status.python_executable || "Python path unavailable");
+    setText("ov-kpi-engine", engineCompatible ? `SDK ${status.sdk_version}` : "Update needed");
+    setText("ov-kpi-engine-sub", `Python ${status.python_version || "3.x"} · Bridge API v${bridgeApiVersion}`);
+    setText("footer-engine-pill", engineCompatible ? `Engine ready · SDK ${status.sdk_version}` : "Engine update needed");
     setText(
       "run-status",
       engineCompatible
@@ -583,6 +604,7 @@ async function loadStatus() {
     refreshActionAvailability();
     if (engineCompatible) {
       void loadHistory();
+      void refreshOverviewCounters();
       const activeView = document.querySelector("[data-view][aria-current='page']")?.dataset.view;
       if (activeView) void loadViewData(activeView);
     }
@@ -595,6 +617,9 @@ async function loadStatus() {
     setText("workspace-summary", "Your runs stay on disk. Connect the Python engine to load this workspace.");
     setText("settings-sdk-version", "Unavailable");
     setText("settings-python-path", errorMessage(error));
+    setText("ov-kpi-engine", "Offline");
+    setText("ov-kpi-engine-sub", "Configure Python engine in Settings");
+    setText("footer-engine-pill", "Engine offline");
     setText("run-status", errorMessage(error));
     refreshActionAvailability();
   }
@@ -1385,6 +1410,25 @@ function resetResultDerivedArtifacts() {
   setText("academic-status", "No reproducibility package generated for this selected run yet.");
 }
 
+function clearResultContext({ keepRun = false } = {}) {
+  stopDigitalTwinPlayback();
+  compartmentTimeline = null;
+  lastPreview = null;
+  lastRunBundle = null;
+  if (!keepRun) lastRun = null;
+  $("academic-run-dir").value = keepRun ? lastRun?.output_dir || "" : "";
+  $("result-handover").hidden = true;
+  $("result-artifacts").replaceChildren();
+  $("result-stage-list").replaceChildren();
+  renderMetrics({});
+  renderTable([], []);
+  $("glucose-chart").replaceChildren(svgText(24, 40, "Load the selected CSV to show its glucose trajectory."));
+  $("compartment-viewer").hidden = true;
+  $("result-source-controls").open = true;
+  setText("ai-context", "No verified result CSV is attached.");
+  resetResultDerivedArtifacts();
+}
+
 async function runSelectedWorkflow() {
   if (runBusy || researchBusy || aiBusy) return;
   if (!engineCompatible) {
@@ -1399,7 +1443,7 @@ async function runSelectedWorkflow() {
     return;
   }
   const outputDir = $("output-dir").value.trim();
-  const seed = Number($("seed").value);
+  const seed = seedInputValue("seed");
   if (!outputDir) {
     $("output-dir").setAttribute("aria-invalid", "true");
     setText("run-status", "Choose an output folder before starting the protocol.");
@@ -1461,13 +1505,15 @@ async function runSelectedWorkflow() {
 async function previewCsv({ deferCompartment = false } = {}) {
   const csv = $("csv-path").value.trim();
   if (!csv) {
+    clearResultContext();
+    refreshActionAvailability();
     setText("results-status", "Choose a results CSV before loading a preview.");
     return;
   }
   const requestId = ++previewRequestId;
-  stopDigitalTwinPlayback();
-  $("compartment-viewer").hidden = true;
   previewBusy = true;
+  clearResultContext({ keepRun: lastRun?.results_csv === csv });
+  setActiveView("results", false);
   refreshActionAvailability();
   setText("results-status", "Loading results and calculating the full-file summary...");
   try {
@@ -1495,7 +1541,7 @@ async function previewCsv({ deferCompartment = false } = {}) {
     }
   } catch (error) {
     if (requestId !== previewRequestId) return;
-    lastPreview = null;
+    clearResultContext();
     setText("results-status", errorMessage(error));
   } finally {
     if (requestId === previewRequestId) previewBusy = false;
@@ -1564,7 +1610,11 @@ async function openHistoryEntry(entry) {
 function renderRecentRuns() {
   const list = $("recent-runs");
   list.replaceChildren();
-  setText("workspace-summary", recentRuns.length ? `Recent experiments in ${$("output-dir").value.trim()}` : "No experiments here yet. Start with New experiment.");
+  const outDir = $("output-dir").value.trim();
+  setText("ov-kpi-runs", String(recentRuns.length));
+  setText("ov-kpi-runs-sub", outDir ? `Folder: ${outDir}` : "Select an output directory");
+  if (outDir) setText("footer-workspace-path", outDir);
+  setText("workspace-summary", recentRuns.length ? `Saved in ${outDir}` : "No experiments yet. Choose New experiment to create your first run.");
   setDisabled("resume-result-btn", runBusy || !recentRuns[0]?.results_csv);
   for (const entry of recentRuns.slice(0, 4)) {
     const row = document.createElement("article");
@@ -1783,11 +1833,18 @@ function drawGlucoseChart(preview) {
     "sensor_glucose_mgdl",
     "glucose_mgdl"
   ]);
+  const timeIndex = firstIndex(columns, ["time_minutes", "t_min", "minutes"]);
   if (glucoseIndex < 0 || rows.length < 2) {
     svg.appendChild(svgText(24, 40, "No glucose preview available."));
     return;
   }
-  const values = rows.map((row) => Number.parseFloat(row[glucoseIndex])).filter(Number.isFinite);
+  const pairs = rows
+    .map((row, idx) => ({
+      g: Number.parseFloat(row[glucoseIndex]),
+      t: timeIndex >= 0 ? Number.parseFloat(row[timeIndex]) : idx * 5
+    }))
+    .filter((item) => Number.isFinite(item.g));
+  const values = pairs.map((item) => item.g);
   if (values.length < 2) {
     svg.appendChild(svgText(24, 40, "Glucose values are not numeric."));
     return;
@@ -1795,32 +1852,51 @@ function drawGlucoseChart(preview) {
 
   const width = 700;
   const height = 260;
-  const pad = { left: 54, right: 18, top: 18, bottom: 38 };
-  const minY = Math.min(50, Math.floor(Math.min(...values) / 10) * 10);
-  const maxY = Math.max(260, Math.ceil(Math.max(...values) / 10) * 10);
+  const pad = { left: 56, right: 20, top: 30, bottom: 38 };
+  const minVal = Math.min(...values);
+  const maxVal = Math.max(...values);
+  const meanVal = values.reduce((acc, v) => acc + v, 0) / values.length;
+  const minY = Math.min(45, Math.floor((minVal - 5) / 10) * 10);
+  const maxY = Math.max(250, Math.ceil((maxVal + 10) / 10) * 10);
   const xScale = (index) => pad.left + (index / (values.length - 1)) * (width - pad.left - pad.right);
   const yScale = (value) =>
     pad.top + (1 - (value - minY) / (maxY - minY)) * (height - pad.top - pad.bottom);
 
-  svg.appendChild(svgRect(pad.left, yScale(180), width - pad.left - pad.right, yScale(70) - yScale(180), "#dcfce7", 0.75));
-  for (const tick of [70, 180]) {
-    svg.appendChild(svgLine(pad.left, yScale(tick), width - pad.right, yScale(tick), tick === 70 ? "#b91c1c" : "#ca8a04", 1, "6 5"));
-    svg.appendChild(svgText(8, yScale(tick) + 4, String(tick)));
+  // Target 70-180 mg/dL zone
+  svg.appendChild(svgRect(pad.left, yScale(180), width - pad.left - pad.right, yScale(70) - yScale(180), "#e6f5ec", 0.85));
+
+  for (const tick of [54, 70, 110, 180, 240]) {
+    if (tick < minY || tick > maxY) continue;
+    const stroke = tick === 70 ? "#b91c1c" : tick === 54 ? "#7f1d1d" : tick === 180 ? "#b45309" : "#d8e1e8";
+    const dash = tick === 70 || tick === 180 ? "5 4" : tick === 54 ? "2 3" : "";
+    svg.appendChild(svgLine(pad.left, yScale(tick), width - pad.right, yScale(tick), stroke, 1, dash));
+    svg.appendChild(svgText(10, yScale(tick) + 4, `${tick}`));
   }
-  svg.appendChild(svgLine(pad.left, pad.top, pad.left, height - pad.bottom, "#8ca1b2", 1));
-  svg.appendChild(svgLine(pad.left, height - pad.bottom, width - pad.right, height - pad.bottom, "#8ca1b2", 1));
+
+  svg.appendChild(svgLine(pad.left, pad.top, pad.left, height - pad.bottom, "#94a3b8", 1.2));
+  svg.appendChild(svgLine(pad.left, height - pad.bottom, width - pad.right, height - pad.bottom, "#94a3b8", 1.2));
 
   const points = values.map((value, index) => `${xScale(index).toFixed(1)},${yScale(value).toFixed(1)}`).join(" ");
   const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
   polyline.setAttribute("points", points);
   polyline.setAttribute("fill", "none");
-  polyline.setAttribute("stroke", "#0f766e");
-  polyline.setAttribute("stroke-width", "3");
+  polyline.setAttribute("stroke", "#18587a");
+  polyline.setAttribute("stroke-width", "2.6");
   polyline.setAttribute("stroke-linejoin", "round");
   polyline.setAttribute("stroke-linecap", "round");
   svg.appendChild(polyline);
-  svg.appendChild(svgText(pad.left, height - 10, "Preview samples"));
-  svg.appendChild(svgText(width - 128, 28, "70-180 mg/dL target"));
+
+  const tStart = pairs[0].t;
+  const tEnd = pairs[pairs.length - 1].t;
+  if (Number.isFinite(tStart) && Number.isFinite(tEnd) && tEnd > tStart) {
+    svg.appendChild(svgText(pad.left, height - 11, `${Math.round(tStart)} min`));
+    svg.appendChild(svgText(Math.round((pad.left + width - pad.right) / 2) - 24, height - 11, `${Math.round((tStart + tEnd) / 2)} min`));
+    svg.appendChild(svgText(width - pad.right - 52, height - 11, `${Math.round(tEnd)} min`));
+  } else {
+    svg.appendChild(svgText(pad.left, height - 11, "Bounded preview samples"));
+  }
+  svg.appendChild(svgText(pad.left, 19, `Mean ${meanVal.toFixed(1)} · Range ${minVal.toFixed(0)}–${maxVal.toFixed(0)} mg/dL`));
+  svg.appendChild(svgText(width - 154, 19, "Target zone: 70–180 mg/dL"));
 }
 
 async function checkAi() {
@@ -2635,7 +2711,7 @@ function pathHasExtension(path, extensions) {
 function refreshActionAvailability() {
   const operationBusy = runBusy || researchBusy || aiBusy;
   const outputDir = $("output-dir").value.trim();
-  const seed = Number($("seed").value);
+  const seed = seedInputValue("seed");
   const seedValid = Number.isInteger(seed) && seed >= 0 && seed <= 2147483647;
   const csv = $("csv-path").value.trim();
   const csvValid = pathHasExtension(csv, ["csv"]);
@@ -2655,7 +2731,7 @@ function refreshActionAvailability() {
   setDisabled("run-btn", runBusy || researchBusy || aiBusy || !engineCompatible || !selectedWorkflow || !outputDir || !seedValid);
   setDisabled("resume-result-btn", runBusy || !recentRuns[0]?.results_csv);
   setDisabled("new-run-btn", runBusy);
-  setDisabled("result-folder-btn", !lastRun?.output_dir);
+  setDisabled("result-folder-btn", previewBusy || !lastRun?.output_dir);
   for (const id of ["output-dir", "seed", "run-auto-prepare", "run-auto-ai", "settings-save-btn", "settings-reset-btn"]) setDisabled(id, runBusy);
   setDisabled("run-auto-prepare", runBusy || !supportsAutoPreparation);
   setDisabled("run-auto-ai", runBusy || !supportsAutoPreparation);
@@ -2668,10 +2744,10 @@ function refreshActionAvailability() {
   setDisabled("csv-browse-btn", runBusy);
   setDisabled("open-csv-btn", runBusy || !csvValid);
   setDisabled("mdmp-btn", runBusy || !csvValid);
-  setDisabled("open-run-folder-btn", runBusy || !lastRun?.output_dir);
-  setDisabled("open-report-btn", runBusy || !lastRun?.report_pdf);
+  setDisabled("open-run-folder-btn", runBusy || previewBusy || !lastRun?.output_dir);
+  setDisabled("open-report-btn", runBusy || previewBusy || !lastRun?.report_pdf);
   setDisabled("open-certificate-btn", runBusy || !lastMdmp?.certificate_path);
-  setDisabled("academic-export-btn", runBusy || !academicRun);
+  setDisabled("academic-export-btn", runBusy || previewBusy || !academicRun);
   setDisabled("academic-run-browse-btn", runBusy);
   setDisabled("academic-open-metadata-btn", !lastAcademicBundle?.ro_crate_metadata);
   setDisabled("academic-open-audit-btn", !lastAcademicBundle?.audit_json);
@@ -2679,7 +2755,7 @@ function refreshActionAvailability() {
   setDisabled("portfolio-open-btn", !lastScientificPortfolio?.index_html_path);
   setDisabled("portfolio-manifest-btn", !lastScientificPortfolio?.manifest_json_path);
   setDisabled("portfolio-reveal-btn", !lastScientificPortfolio?.output_dir);
-  setDisabled("ai-ask-btn", aiBusy || runBusy || researchBusy || !aiQuestionValid);
+  setDisabled("ai-ask-btn", aiBusy || runBusy || researchBusy || previewBusy || !aiQuestionValid);
   $("ai-ask-btn").textContent = aiBusy
     ? "Analyzing..."
     : csvValid
@@ -2728,6 +2804,7 @@ function refreshActionAvailability() {
   setDisabled("foundation-glucofm-pretrain-btn", operationBusy || !engineCompatible || !$("foundation-glucofm-train-source").value.trim() || !$("foundation-glucofm-train-output").value.trim());
   setDisabled("foundation-glucofm-btn", operationBusy || !engineCompatible || !$("foundation-glucofm-csv").value.trim() || !$("foundation-glucofm-checkpoint").value.trim());
   setDisabled("foundation-arena-btn", operationBusy || !engineCompatible || !foundationArenaResultFiles.length);
+  refreshForecastingActionAvailability(operationBusy);
 }
 
 function setBusy(isBusy) {
@@ -2756,7 +2833,7 @@ function initializeFormState() {
     refreshActionAvailability();
   });
   $("seed").addEventListener("input", () => {
-    const seed = Number($("seed").value);
+    const seed = seedInputValue("seed");
     $("seed").setAttribute(
       "aria-invalid",
       String(!Number.isInteger(seed) || seed < 0 || seed > 2147483647)
@@ -2768,18 +2845,7 @@ function initializeFormState() {
     previewBusy = false;
     const value = $("csv-path").value.trim();
     $("csv-path").setAttribute("aria-invalid", String(Boolean(value) && !pathHasExtension(value, ["csv"])));
-    lastPreview = null;
-    lastRun = null;
-    lastRunBundle = null;
-    $("result-handover").hidden = true;
-    $("metrics").replaceChildren();
-    $("technical-metrics").replaceChildren();
-    $("technical-metrics-details").hidden = true;
-    $("glucose-chart").replaceChildren(svgText(24, 40, "Load the selected CSV to show its glucose trajectory."));
-    $("preview-table").replaceChildren();
-    $("compartment-viewer").hidden = true;
-    stopDigitalTwinPlayback();
-    resetResultDerivedArtifacts();
+    clearResultContext();
     refreshActionAvailability();
   });
   $("academic-run-dir").addEventListener("input", () => {
@@ -2908,16 +2974,47 @@ function initializeMoleculeViewer() {
 }
 
 function initializeKeyboardShortcuts() {
+  const orderedViews = [
+    "overview",
+    "run",
+    "results",
+    "reproducibility",
+    "forecasting",
+    "ai",
+    "foundation",
+    "research",
+    "eucys"
+  ];
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("command-palette-backdrop").hidden) {
+      event.preventDefault();
+      closeCommandPalette();
+      return;
+    }
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-    if (event.key === ",") {
+    const lower = event.key.toLowerCase();
+    // AZERTY number-row keys report symbols (for example ç) without Shift.
+    // Keep the advertised Ctrl+1..9 workspace shortcuts usable on that layout.
+    const digit = /^[1-9]$/.test(event.key) ? Number(event.key)
+      : /^Digit[1-9]$/.test(event.code || "") ? Number(event.code.slice(-1)) : 0;
+    if (lower === "k") {
+      event.preventDefault();
+      if ($("command-palette-backdrop").hidden) openCommandPalette();
+      else closeCommandPalette();
+    } else if (event.key === ",") {
       event.preventDefault();
       setActiveView("settings");
       $("settings-output-dir").focus();
-    } else if (event.key.toLowerCase() === "o") {
+    } else if (lower === "o") {
       event.preventDefault();
       setActiveView("results");
       void chooseResultsCsv();
+    } else if (digit) {
+      const targetView = orderedViews[digit - 1];
+      if (targetView) {
+        event.preventDefault();
+        setActiveView(targetView);
+      }
     }
   });
 }
@@ -4333,6 +4430,1304 @@ $("foundation-glucofm-btn")?.addEventListener("click", async () => {
 for (const id of ["foundation-glucofm-train-source", "foundation-glucofm-train-output", "foundation-glucofm-csv", "foundation-glucofm-checkpoint"]) {
   $(id).addEventListener("input", refreshActionAvailability);
 }
+
+// ============================================================================
+// Neural Forecasting & NVIDIA Jetson Edge Workbench
+// ============================================================================
+let forecastingSnapshot = null;
+let forecastingSandboxResult = null;
+let activeForecastingChartTab = "accuracy";
+let activeForecastingTableTab = "summary";
+
+const FORECASTING_WINDOW_PRESETS = {
+  rising_postmeal: "118, 122, 128, 136, 145, 154, 163, 171, 178, 184, 189, 193",
+  falling_hypo_approach: "132, 125, 118, 111, 104, 97, 91, 85, 80, 76, 72, 69",
+  stable_euglycemia: "112, 113, 111, 114, 115, 113, 112, 114, 116, 115, 114, 113"
+};
+
+function refreshForecastingActionAvailability(operationBusy) {
+  const dataset = $("forecasting-dataset")?.value || "iints_virtual";
+  const needsPath = dataset === "ohiot1dm" || dataset === "carelink";
+  const hasDataPath = Boolean($("forecasting-data-path")?.value.trim());
+  const hasStudyDir = Boolean($("forecasting-study-dir")?.value.trim());
+  const hasEdgeBundle = Boolean($("forecasting-edge-bundle")?.value.trim());
+  const sourceReady = !needsPath || hasDataPath;
+
+  setDisabled("forecasting-study-dir-browse-btn", operationBusy);
+  setDisabled("forecasting-data-path-browse-btn", operationBusy || dataset === "iints_virtual");
+  setDisabled("forecasting-virtual-subjects", operationBusy || dataset !== "iints_virtual");
+  setDisabled("forecasting-load-study-btn", operationBusy || !engineCompatible || !hasStudyDir);
+  setDisabled("forecasting-validate-btn", operationBusy || !engineCompatible || !sourceReady);
+  setDisabled("forecasting-baselines-btn", operationBusy || !engineCompatible || !hasStudyDir || !sourceReady);
+  setDisabled("forecasting-train-study-btn", operationBusy || !engineCompatible || !hasStudyDir || !sourceReady);
+  setDisabled("forecasting-open-report-btn", !forecastingSnapshot?.report_md_path);
+  setDisabled("forecasting-open-dashboard-btn", !forecastingSnapshot?.dashboard_png_path);
+  setDisabled("forecasting-reveal-study-btn", !forecastingSnapshot?.study_loaded);
+  setDisabled("forecasting-predict-window-btn", operationBusy || !engineCompatible);
+  setDisabled("forecasting-edge-bundle-browse-btn", operationBusy);
+  setDisabled("forecasting-edge-bench-btn", operationBusy || !engineCompatible || !hasEdgeBundle);
+}
+
+function formatNum(val, digits = 3) {
+  const num = Number(val);
+  return Number.isFinite(num) ? num.toFixed(digits) : "—";
+}
+
+function applyForecastingSnapshot(payload) {
+  forecastingSnapshot = payload || null;
+  const caps = payload?.capabilities || {};
+  const tierEl = $("fc-metric-tier");
+  tierEl.classList.remove("fc-badge-synthetic", "fc-badge-primary");
+
+  if (!payload?.study_loaded) {
+    setText("fc-metric-tier", "Not loaded");
+    setText("fc-metric-tier-sub", "Run or select a study folder");
+  } else if (payload.is_synthetic) {
+    setText("fc-metric-tier", "SYNTHETIC");
+    tierEl.classList.add("fc-badge-synthetic");
+    setText("fc-metric-tier-sub", `${payload.dataset_id || "iints_virtual"} · NOT human clinical data`);
+  } else {
+    setText("fc-metric-tier", payload.benchmark_tier === "primary_ohiot1dm" ? "OHIOT1DM" : "EMPIRICAL");
+    tierEl.classList.add("fc-badge-primary");
+    setText("fc-metric-tier-sub", `${payload.dataset_id || "human cohort"} · held-out split`);
+  }
+
+  const stackParts = [];
+  if (caps.torch_available) stackParts.push(`PyTorch ${caps.torch_version || ""}`.trim());
+  if (caps.onnxruntime_available) stackParts.push(`ORT ${caps.onnxruntime_version || ""}`.trim());
+  setText("fc-metric-runtime", stackParts.length ? stackParts.join(" + ") : "NumPy / Ridge only");
+  const hwSub = [
+    caps.onnx_available ? `ONNX ${caps.onnx_version || "ready"}` : "ONNX missing",
+    caps.trtexec_available ? "trtexec ready" : "trtexec on Jetson",
+    caps.tegrastats_available ? "tegrastats live" : "host PC"
+  ];
+  setText("fc-metric-runtime-sub", hwSub.join(" · "));
+
+  const summary = Array.isArray(payload?.summary_table) ? payload.summary_table : [];
+  if (summary.length) {
+    const sorted = [...summary].sort((a, b) => Number(a.mae ?? Infinity) - Number(b.mae ?? Infinity));
+    const best = sorted[0];
+    setText("fc-metric-best-model", `${formatNum(best.mae, 2)} mg/dL`);
+    setText(
+      "fc-metric-best-sub",
+      `${best.model_id} · Subj MAE ${formatNum(best.mean_subject_mae, 2)} ± ${formatNum(best.sd_subject_mae, 2)}`
+    );
+  } else {
+    setText("fc-metric-best-model", "Not loaded");
+    setText("fc-metric-best-sub", "Subject-level paired protocol");
+  }
+
+  const edgeRows = Array.isArray(payload?.edge_summary) ? payload.edge_summary : [];
+  if (edgeRows.length) {
+    const neuralEdge = edgeRows.filter((row) => String(row.model_id || "").includes("tcn") || String(row.model_id || "").includes("gru"));
+    const pick = (neuralEdge.length ? neuralEdge : edgeRows)[0];
+    setText("fc-metric-edge-p50", `${formatNum(pick.median_latency_ms, 3)} ms`);
+    setText(
+      "fc-metric-edge-sub",
+      `${pick.model_id} · max diff ${formatNum(pick.max_parity_diff_mgdl, 6)} mg/dL`
+    );
+  } else {
+    setText("fc-metric-edge-p50", "Not run");
+    setText("fc-metric-edge-sub", "Numerical parity vs PyTorch");
+  }
+
+  const bundles = Array.isArray(payload?.edge_bundles) ? payload.edge_bundles : [];
+  if (bundles.length && !$("forecasting-edge-bundle").value.trim()) {
+    const preferred = bundles.find((item) => item.includes("tcn")) || bundles[0];
+    $("forecasting-edge-bundle").value = preferred;
+    updateDefaultEdgeCommands(preferred);
+  }
+
+  renderForecastingEvidenceTable(activeForecastingTableTab);
+  renderForecastingChart(activeForecastingChartTab);
+  refreshActionAvailability();
+}
+
+function updateDefaultEdgeCommands(bundlePath) {
+  if (!bundlePath) return;
+  const onnxPath = bundlePath.replace(/\.iints_edge\.json$/i, ".onnx");
+  const planPath = onnxPath.replace(/\.onnx$/i, ".fp16.plan");
+  setText(
+    "forecasting-edge-commands",
+    [
+      `# 1. Compile FP16 TensorRT engine on NVIDIA Jetson Orin Nano Super`,
+      `/usr/src/tensorrt/bin/trtexec --onnx="${onnxPath}" --saveEngine="${planPath}" --fp16`,
+      ``,
+      `# 2. Launch localhost-only read-only research worker (clinical_use=false)`,
+      `iints forecasting serve-jetson-worker "${bundlePath}" --host 127.0.0.1 --port 8770`
+    ].join("\n")
+  );
+}
+
+async function loadForecastingWorkbench() {
+  const studyDir = $("forecasting-study-dir").value.trim() || "results/neural_forecasting_v1";
+  setText("forecasting-status", `Inspecting forecasting workspace '${studyDir}'...`);
+  try {
+    const payload = await call("forecasting_workbench_status", { studyDir });
+    applyForecastingSnapshot(payload);
+    if (payload.study_loaded) {
+      const regCount = (payload.registry_entries || []).length;
+      setText(
+        "forecasting-status",
+        [
+          `Loaded stored study (${payload.study_mode}) from: ${payload.study_dir}`,
+          `Dataset: ${payload.dataset_id || "unknown"} | Synthetic: ${payload.is_synthetic ? "YES (software validation only)" : "NO (empirical cohort)"}`,
+          `SHA-256 verified registry checkpoints: ${regCount} | Models in summary: ${(payload.summary_table || []).length}`,
+          "Research boundary: clinical_use=false. Never connect forecasts to insulin dosing."
+        ].join("\n")
+      );
+      if (!forecastingSandboxResult) {
+        void evaluateForecastingSandboxWindow({ silentStatus: true });
+      }
+    } else {
+      setText(
+        "forecasting-status",
+        `No saved forecasting artifacts found in '${payload.study_dir}'. Validate a dataset or run Phase 2 / full multi-seed training above.`
+      );
+    }
+  } catch (error) {
+    setText("forecasting-status", `Could not load forecasting workspace: ${errorMessage(error)}`);
+  }
+}
+
+async function validateForecastingDatasetAction() {
+  if (runBusy || researchBusy || aiBusy) return;
+  const dataset = $("forecasting-dataset").value;
+  const dataPath = $("forecasting-data-path").value.trim() || null;
+  const virtualSubjects = Number.parseInt($("forecasting-virtual-subjects").value || "12", 10);
+  const horizonMinutes = Number.parseInt($("forecasting-horizon").value || "30", 10);
+  setResearchBusy(true);
+  setText("forecasting-status", `Auditing dataset '${dataset}' for duplicate/conflicting timestamps, gaps, and embargo splits...`);
+  try {
+    const res = await call("validate_forecasting_dataset", {
+      dataset,
+      dataPath,
+      virtualSubjects,
+      seed: Number($("seed").value || 42),
+      horizonMinutes
+    });
+    const q = res.quality || {};
+    const sc = res.split_counts || {};
+    const ws = res.window_spec || {};
+    setText(
+      "forecasting-status",
+      [
+        `Dataset audit passed: ${q.dataset_id} (tier: ${q.benchmark_tier}, is_synthetic=${q.is_synthetic})`,
+        `Subjects: ${q.n_subjects} | Valid CGM rows: ${q.total_valid_rows} / ${q.total_raw_rows} | Duplicates flagged: ${q.total_duplicates_flagged} | Gaps > threshold: ${q.total_gaps_over_threshold}`,
+        `Window protocol: ${ws.n_input_samples} samples (${ws.elapsed_span_minutes} min elapsed span) -> +${ws.prediction_horizon_minutes} min target`,
+        `Embargoed splits: train_fit=${sc.train_fit ?? 0}, val=${sc.val ?? 0}, embargo_purged=${sc.embargo_purged ?? 0}, test=${sc.test ?? 0}`,
+        `Dataset SHA-256: ${res.dataset_sha256}`
+      ].join("\n")
+    );
+  } catch (error) {
+    setText("forecasting-status", `Dataset validation failed: ${errorMessage(error)}`);
+  } finally {
+    setResearchBusy(false);
+  }
+}
+
+async function runForecastingBaselinesAction() {
+  if (runBusy || researchBusy || aiBusy) return;
+  const dataset = $("forecasting-dataset").value;
+  const dataPath = $("forecasting-data-path").value.trim() || null;
+  const outputDir = $("forecasting-study-dir").value.trim();
+  const virtualSubjects = Number.parseInt($("forecasting-virtual-subjects").value || "12", 10);
+  const horizonMinutes = Number.parseInt($("forecasting-horizon").value || "30", 10);
+  setResearchBusy(true);
+  setText("forecasting-status", "Running leakage-audited Phase 2 baselines (Persistence + Ridge) and registering SHA-256 checkpoints...");
+  try {
+    const payload = await call("run_forecasting_baselines", {
+      dataset,
+      dataPath,
+      outputDir,
+      virtualSubjects,
+      seed: Number($("seed").value || 42),
+      horizonMinutes
+    });
+    forecastingSandboxResult = null;
+    applyForecastingSnapshot(payload);
+    setText(
+      "forecasting-status",
+      [
+        `Phase 2 baselines completed in: ${payload.study_dir}`,
+        `Dataset: ${payload.dataset_id} (is_synthetic=${payload.is_synthetic})`,
+        `Models evaluated: ${(payload.summary_table || []).map((r) => `${r.model_id} (${formatNum(r.mae, 2)} mg/dL)`).join(", ")}`
+      ].join("\n")
+    );
+    await evaluateForecastingSandboxWindow({ silentStatus: true });
+  } catch (error) {
+    setText("forecasting-status", `Phase 2 baseline run failed: ${errorMessage(error)}`);
+  } finally {
+    setResearchBusy(false);
+  }
+}
+
+async function runForecastingStudyAction() {
+  if (runBusy || researchBusy || aiBusy) return;
+  const dataset = $("forecasting-dataset").value;
+  const dataPath = $("forecasting-data-path").value.trim() || null;
+  const outputDir = $("forecasting-study-dir").value.trim();
+  const seeds = $("forecasting-seeds").value.trim() || "11,23,42,67,89";
+  const epochs = Number.parseInt($("forecasting-epochs").value || "35", 10);
+  const virtualSubjects = Number.parseInt($("forecasting-virtual-subjects").value || "12", 10);
+  const horizonMinutes = Number.parseInt($("forecasting-horizon").value || "30", 10);
+  const includeRobustness = $("forecasting-include-robustness").checked;
+  const includeEdge = $("forecasting-include-edge").checked;
+
+  setResearchBusy(true);
+  setText(
+    "forecasting-status",
+    `Training multi-seed Persistence, Ridge, PyTorch GRU-32 & Causal TCN-16 (seeds=${seeds}, max_epochs=${epochs})...\nThis runs asynchronously in the Python research engine; the desktop UI remains responsive.`
+  );
+  try {
+    const payload = await call("run_forecasting_study", {
+      dataset,
+      dataPath,
+      outputDir,
+      seeds,
+      epochs,
+      virtualSubjects,
+      seed: Number($("seed").value || 42),
+      horizonMinutes,
+      includeRobustness,
+      includeEdge
+    });
+    forecastingSandboxResult = null;
+    applyForecastingSnapshot(payload);
+    setText(
+      "forecasting-status",
+      [
+        `Full neural forecasting study completed in: ${payload.study_dir}`,
+        `Dataset: ${payload.dataset_id} | Synthetic validation: ${payload.is_synthetic ? "YES" : "NO"}`,
+        `Summary: ${(payload.summary_table || []).map((r) => `${r.model_id}=${formatNum(r.mae, 2)} mg/dL`).join(" · ")}`,
+        payload.report_md_path ? `Report: ${payload.report_md_path}` : ""
+      ].filter(Boolean).join("\n")
+    );
+    await evaluateForecastingSandboxWindow({ silentStatus: true });
+  } catch (error) {
+    setText("forecasting-status", `Neural forecasting study failed: ${errorMessage(error)}`);
+  } finally {
+    setResearchBusy(false);
+  }
+}
+
+async function evaluateForecastingSandboxWindow({ silentStatus = false } = {}) {
+  const raw = $("forecasting-window-values").value.trim();
+  const values = raw
+    .split(",")
+    .map((part) => Number.parseFloat(part.trim()))
+    .filter((num) => !Number.isNaN(num));
+  if (values.length !== 12) {
+    if (!silentStatus) {
+      setText("forecasting-status", `Sandbox requires exactly 12 comma-separated CGM readings (got ${values.length}).`);
+    }
+    return;
+  }
+  const [perturbation, sevRaw] = ($("forecasting-window-perturbation").value || "clean:0").split(":");
+  const severity = Number.parseFloat(sevRaw || "0");
+  const studyDir = $("forecasting-study-dir").value.trim() || "results/neural_forecasting_v1";
+  const horizonMinutes = Number.parseInt($("forecasting-horizon").value || "30", 10);
+
+  try {
+    const res = await call("predict_forecasting_window", {
+      studyDir,
+      values,
+      perturbation,
+      severity,
+      horizonMinutes
+    });
+    forecastingSandboxResult = res;
+    if (activeForecastingChartTab === "sandbox") {
+      renderForecastingChart("sandbox");
+    }
+    if (!silentStatus) {
+      const lines = (res.predictions || []).map(
+        (p) => `${p.model_id}: clean=${formatNum(p.clean_predicted_mgdl, 1)} mg/dL, perturbed=${formatNum(p.perturbed_predicted_mgdl, 1)} mg/dL (Δ=${p.delta_mgdl >= 0 ? "+" : ""}${formatNum(p.delta_mgdl, 2)} mg/dL)`
+      );
+      setText(
+        "forecasting-status",
+        [
+          `12-sample research prediction (${res.perturbation_label}, input_quality=${res.input_quality}, clinical_use=false):`,
+          ...lines
+        ].join("\n")
+      );
+    }
+  } catch (error) {
+    if (!silentStatus) {
+      setText("forecasting-status", `Window evaluation failed: ${errorMessage(error)}`);
+    }
+  }
+}
+
+async function runForecastingEdgeBenchmarkAction() {
+  if (runBusy || researchBusy || aiBusy) return;
+  const bundlePath = $("forecasting-edge-bundle").value.trim();
+  if (!bundlePath) {
+    setText("forecasting-edge-status", "Choose an exported .iints_edge.json or .onnx artifact first.");
+    return;
+  }
+  const runs = Number.parseInt($("forecasting-edge-runs").value || "300", 10);
+  const idlePowerMw = Number.parseFloat($("forecasting-edge-idle-mw").value || "0");
+  setResearchBusy(true);
+  setText("forecasting-edge-status", `Running ${runs} batch-size-1 local inference iterations on ${bundlePath}...`);
+  try {
+    const res = await call("benchmark_forecasting_edge", {
+      bundlePath,
+      warmup: 30,
+      runs,
+      idlePowerMw
+    });
+    const b = res.benchmark || {};
+    const teg = b.telemetry || {};
+    setText(
+      "forecasting-edge-commands",
+      [
+        `# 1. Compile FP16 TensorRT engine on NVIDIA Jetson Orin Nano Super`,
+        res.jetson_tensorrt_command,
+        ``,
+        `# 2. Launch localhost-only read-only research worker (clinical_use=false)`,
+        res.jetson_worker_command
+      ].join("\n")
+    );
+    setText(
+      "forecasting-edge-status",
+      [
+        `Runtime: ${b.runtime} (${b.n_runs} batch-size-1 runs after ${b.n_warmup} warmups)`,
+        `Latency: P50=${formatNum(b.median_latency_ms, 4)} ms | P95=${formatNum(b.p95_latency_ms, 4)} ms | P99=${formatNum(b.p99_latency_ms, 4)} ms`,
+        `Throughput: ${formatNum(b.throughput_preds_per_sec, 1)} predictions/sec | Peak RSS: ${formatNum(b.peak_ram_mb, 2)} MB`,
+        teg.telemetry_source === "jetson_tegrastats"
+          ? `Jetson tegrastats: mean VDD_IN=${formatNum(teg.mean_vdd_in_mw, 1)} mW | total=${formatNum(b.energy_per_prediction_mj, 4)} mJ/pred | dynamic=${formatNum(b.dynamic_energy_per_prediction_mj, 4)} mJ/pred`
+          : "Jetson tegrastats: not detected on this host PC (run on Jetson Orin Nano for live VDD_IN power telemetry).",
+        `Saved JSON: ${res.benchmark_json_path}`
+      ].join("\n")
+    );
+  } catch (error) {
+    setText("forecasting-edge-status", `Edge benchmark failed: ${errorMessage(error)}`);
+  } finally {
+    setResearchBusy(false);
+  }
+}
+
+function renderSimpleRecordsTable(tableEl, columns, rows) {
+  tableEl.replaceChildren();
+  if (!rows.length) {
+    const tbody = document.createElement("tbody");
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.textContent = "No stored records available for this view yet.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    tableEl.appendChild(tbody);
+    return;
+  }
+  const thead = document.createElement("thead");
+  const htr = document.createElement("tr");
+  for (const col of columns) {
+    const th = document.createElement("th");
+    th.textContent = col.label;
+    htr.appendChild(th);
+  }
+  thead.appendChild(htr);
+  tableEl.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const col of columns) {
+      const td = document.createElement("td");
+      const raw = typeof col.format === "function" ? col.format(row) : row[col.key];
+      td.textContent = raw === null || raw === undefined || raw === "" ? "—" : String(raw);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  tableEl.appendChild(tbody);
+}
+
+function renderForecastingEvidenceTable(tab) {
+  activeForecastingTableTab = tab;
+  const tableEl = $("forecasting-evidence-table");
+  if (!tableEl) return;
+  const snap = forecastingSnapshot || {};
+
+  if (tab === "summary") {
+    setText(
+      "forecasting-table-caption",
+      "Clean held-out test set metrics (pooled MAE/RMSE/MedAE + subject-level mean ± SD across participants)."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "model_id", label: "Model" },
+        { key: "is_synthetic", label: "Synthetic", format: (r) => (r.is_synthetic ? "YES (virtual)" : "NO") },
+        { key: "n_subjects", label: "Subjects" },
+        { key: "n_samples", label: "Test windows" },
+        { key: "n_effective_bartlett", label: "N_eff (Bartlett)", format: (r) => (r.n_effective_bartlett === null || r.n_effective_bartlett === undefined ? "—" : formatNum(r.n_effective_bartlett, 1)) },
+        { key: "mae", label: "Pooled MAE (mg/dL)", format: (r) => formatNum(r.mae, 3) },
+        { key: "rmse", label: "RMSE (mg/dL)", format: (r) => formatNum(r.rmse, 3) },
+        { key: "risk_space_rmse", label: "Kovatchev Risk RMSE", format: (r) => (r.risk_space_rmse === null || r.risk_space_rmse === undefined ? "—" : formatNum(r.risk_space_rmse, 4)) },
+        { key: "median_abs_error", label: "MedAE (mg/dL)", format: (r) => formatNum(r.median_abs_error, 3) },
+        { key: "mean_subject_mae", label: "Subject MAE ± SD", format: (r) => `${formatNum(r.mean_subject_mae, 3)} ± ${formatNum(r.sd_subject_mae, 3)}` },
+        { key: "clarke_ab_pct", label: "Clarke A+B %", format: (r) => `${formatNum(r.clarke_ab_pct, 2)}%` }
+      ],
+      snap.summary_table || []
+    );
+  } else if (tab === "paired") {
+    setText(
+      "forecasting-table-caption",
+      "Subject-level paired differences (Candidate − Reference MAE per subject, bootstrap 95% CI, and two-sided Wilcoxon signed-rank p-value)."
+    );
+    const combined = [
+      ...(snap.vs_persistence_table || []),
+      ...(snap.vs_ridge_table || []).filter((r) => r.candidate_model !== r.reference_model)
+    ];
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "candidate_model", label: "Candidate" },
+        { key: "reference_model", label: "Reference" },
+        { key: "n_subjects", label: "Paired subjects" },
+        { key: "mean_delta_mae", label: "Mean ΔMAE (mg/dL)", format: (r) => formatNum(r.mean_delta_mae, 3) },
+        { key: "hodges_lehmann_delta", label: "Hodges–Lehmann Δ", format: (r) => formatNum(r.hodges_lehmann_delta ?? r.median_delta_mae, 3) },
+        { key: "ci95_delta_low", label: "95% BCa CI", format: (r) => `[${formatNum(r.ci95_delta_low ?? r.ci95_low, 3)}, ${formatNum(r.ci95_delta_high ?? r.ci95_high, 3)}]` },
+        { key: "rank_biserial_r", label: "Rank-biserial r", format: (r) => formatNum(r.rank_biserial_r, 3) },
+        { key: "subjects_improved", label: "Improved", format: (r) => `${r.subjects_improved ?? "—"} / ${r.n_subjects ?? "—"}` },
+        {
+          key: "exact_permutation_p_value",
+          label: "Exact Perm p",
+          format: (r) =>
+            r.exact_permutation_p_value === null || r.exact_permutation_p_value === undefined
+              ? "—"
+              : Number(r.exact_permutation_p_value).toExponential(2)
+        },
+        {
+          key: "p_holm_bonferroni",
+          label: "Wilcoxon / Holm p",
+          format: (r) => {
+            const p = r.p_holm_bonferroni ?? r.wilcoxon_p_raw ?? r.p_wilcoxon;
+            return p === null || p === undefined ? "—" : Number(p).toExponential(2);
+          }
+        }
+      ],
+      combined
+    );
+  } else if (tab === "glycemic") {
+    setText(
+      "forecasting-table-caption",
+      "Held-out test error stratified by ground-truth target glycemic zone (<70 mg/dL hypoglycemia, 70–180 mg/dL target, >180 mg/dL hyperglycemia)."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "model_id", label: "Model" },
+        { key: "glycemic_range", label: "Target zone" },
+        { key: "n_samples", label: "Windows" },
+        { key: "mae", label: "MAE (mg/dL)", format: (r) => formatNum(r.mae, 3) },
+        { key: "rmse", label: "RMSE (mg/dL)", format: (r) => formatNum(r.rmse, 3) },
+        { key: "median_abs_error", label: "MedAE (mg/dL)", format: (r) => formatNum(r.median_abs_error, 3) }
+      ],
+      snap.by_glycemic_range || []
+    );
+  } else if (tab === "robustness") {
+    setText(
+      "forecasting-table-caption",
+      "Within-model paired CGM fault degradation vs unperturbed test windows (always evaluated against true future reference glucose)."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "condition_id", label: "Fault condition" },
+        { key: "model_id", label: "Model" },
+        { key: "clean_mean_subject_mae", label: "Clean MAE", format: (r) => formatNum(r.clean_mean_subject_mae, 3) },
+        { key: "perturbed_mean_subject_mae", label: "Perturbed MAE", format: (r) => formatNum(r.perturbed_mean_subject_mae, 3) },
+        { key: "mean_delta_mae", label: "ΔMAE (mg/dL)", format: (r) => `+${formatNum(r.mean_delta_mae, 3)}` },
+        { key: "ci95_delta_low", label: "95% CI", format: (r) => `[${formatNum(r.ci95_delta_low, 3)}, ${formatNum(r.ci95_delta_high, 3)}]` },
+        { key: "p_holm_bonferroni", label: "Holm p", format: (r) => (r.p_holm_bonferroni === null || r.p_holm_bonferroni === undefined ? "—" : Number(r.p_holm_bonferroni).toExponential(2)) }
+      ],
+      snap.robustness_paired || []
+    );
+  } else if (tab === "registry") {
+    setText(
+      "forecasting-table-caption",
+      "Immutable Model Registry entries with SHA-256 checkpoint verification and explicit synthetic/clinical provenance flags."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "model_id", label: "Model ID" },
+        { key: "architecture", label: "Arch" },
+        { key: "dataset_id", label: "Dataset" },
+        { key: "benchmark_tier", label: "Benchmark tier" },
+        { key: "is_synthetic", label: "Synthetic", format: (r) => String(Boolean(r.is_synthetic)) },
+        { key: "val_mae", label: "Val MAE", format: (r) => formatNum(r.validation_metrics?.mae, 3) },
+        { key: "checkpoint_sha256", label: "Checkpoint SHA-256", format: (r) => `${String(r.checkpoint_sha256 || "").slice(0, 16)}...` }
+      ],
+      snap.registry_entries || []
+    );
+  } else if (tab === "edge") {
+    setText(
+      "forecasting-table-caption",
+      "Exported ONNX opset-17 / JSON edge bundles: numerical parity against PyTorch and single-sample (batch-size-1) latency."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "model_id", label: "Model" },
+        { key: "runtime", label: "Execution runtime" },
+        { key: "onnx_status", label: "ONNX export" },
+        { key: "max_parity_diff_mgdl", label: "Max |Δ| (mg/dL)", format: (r) => formatNum(r.max_parity_diff_mgdl, 6) },
+        { key: "parity_passed", label: "Parity pass", format: (r) => (r.parity_passed ? "PASS" : "FAIL") },
+        { key: "median_latency_ms", label: "P50 (ms)", format: (r) => formatNum(r.median_latency_ms, 4) },
+        { key: "p95_latency_ms", label: "P95 (ms)", format: (r) => formatNum(r.p95_latency_ms, 4) },
+        { key: "p99_latency_ms", label: "P99 (ms)", format: (r) => formatNum(r.p99_latency_ms, 4) },
+        { key: "peak_ram_mb", label: "Peak RSS (MB)", format: (r) => formatNum(r.peak_ram_mb, 2) }
+      ],
+      snap.edge_summary || []
+    );
+  }
+}
+
+function renderForecastingChart(tab) {
+  activeForecastingChartTab = tab;
+  const sandboxPanel = $("forecasting-sandbox-controls");
+  if (sandboxPanel) sandboxPanel.hidden = tab !== "sandbox";
+
+  const canvas = $("forecasting-chart-canvas");
+  if (!canvas || typeof canvas.getContext !== "function") return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+
+  const snap = forecastingSnapshot || {};
+  const isSyn = Boolean(snap.is_synthetic);
+
+  if (tab === "accuracy") {
+    drawForecastingAccuracyCanvas(ctx, w, h, snap);
+  } else if (tab === "robustness") {
+    drawForecastingRobustnessCanvas(ctx, w, h, snap);
+  } else if (tab === "sandbox") {
+    drawForecastingSandboxCanvas(ctx, w, h, forecastingSandboxResult);
+  } else if (tab === "edge") {
+    drawForecastingEdgeCanvas(ctx, w, h, snap);
+  }
+
+  if (isSyn || (!snap.study_loaded && tab === "sandbox")) {
+    drawSyntheticBanner(ctx, w - 275, 16);
+  }
+}
+
+function drawEmptyForecastingCanvas(ctx, w, h, message) {
+  ctx.fillStyle = "#475569";
+  ctx.font = "13px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(message, w / 2, h / 2);
+  ctx.textAlign = "left";
+}
+
+function drawForecastingAccuracyCanvas(ctx, w, h, snap) {
+  const summary = Array.isArray(snap.summary_table) ? snap.summary_table : [];
+  const gly = Array.isArray(snap.by_glycemic_range) ? snap.by_glycemic_range : [];
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>Held-out test MAE &amp; glycemic-range stratification</h3>" +
+    "<p>Left: pooled held-out MAE vs subject-level mean MAE across models. Right: MAE stratified by ground-truth target zone (&lt;70 hypoglycemia, 70–180 euglycemia, &gt;180 hyperglycemia). Lower bars indicate smaller prediction error.</p>";
+
+  if (!summary.length) {
+    drawEmptyForecastingCanvas(ctx, w, h, "No held-out model summary loaded yet. Load or run a study above.");
+    return;
+  }
+
+  const palette = ["#1b4965", "#2a7f62", "#b45309", "#9b2226"];
+  const leftX = 58;
+  const leftW = 355;
+  const topY = 58;
+  const plotH = h - 118;
+  const maxMae = Math.max(20, ...summary.map((r) => Number(r.mae) || 0), ...gly.map((r) => Number(r.mae) || 0)) * 1.15;
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("A. Overall Held-Out Test MAE (mg/dL)", leftX, 34);
+
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(leftX, topY, leftW, plotH);
+
+  const barStep = leftW / Math.max(summary.length, 1);
+  summary.forEach((row, idx) => {
+    const val = Number(row.mae) || 0;
+    const bh = (val / maxMae) * (plotH - 28);
+    const bx = leftX + idx * barStep + barStep * 0.18;
+    const bw = barStep * 0.64;
+    const by = topY + plotH - bh;
+    ctx.fillStyle = palette[idx % palette.length];
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(val.toFixed(2), bx + bw / 2, by - 6);
+    ctx.fillStyle = "#334155";
+    ctx.font = "11px system-ui, sans-serif";
+    const shortName = String(row.model_id || "").replace("iints-", "").replace("-glucose-v1", "");
+    ctx.fillText(shortName.slice(0, 14), bx + bw / 2, topY + plotH + 18);
+  });
+
+  const rightX = 475;
+  const rightW = w - rightX - 32;
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("B. MAE by Target Glycemic Stratum (mg/dL)", rightX, 34);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(rightX, topY, rightW, plotH);
+
+  if (gly.length) {
+    const strata = [
+      { key: "hypo_lt_70", shortKey: "hypo", label: "<70 mg/dL", color: "#b91c1c" },
+      { key: "target_70_180", shortKey: "target", label: "70–180", color: "#0f766e" },
+      { key: "hyper_gt_180", shortKey: "hyper", label: ">180 mg/dL", color: "#b45309" }
+    ];
+    const models = summary.map((r) => r.model_id);
+    const groupW = rightW / Math.max(models.length, 1);
+    models.forEach((mid, mIdx) => {
+      const gx = rightX + mIdx * groupW + 10;
+      const subW = (groupW - 20) / strata.length;
+      strata.forEach((st, sIdx) => {
+        const match = gly.find((g) => g.model_id === mid && (g.glycemic_range === st.key || g.glycemic_range === st.shortKey));
+        const val = Number(match?.mae) || 0;
+        const bh = (val / maxMae) * (plotH - 34);
+        const bx = gx + sIdx * subW;
+        const by = topY + plotH - bh;
+        ctx.fillStyle = st.color;
+        ctx.fillRect(bx, by, Math.max(8, subW - 3), bh);
+      });
+      ctx.fillStyle = "#334155";
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      const shortName = String(mid || "").replace("iints-", "").replace("-glucose-v1", "");
+      ctx.fillText(shortName.slice(0, 14), rightX + mIdx * groupW + groupW / 2, topY + plotH + 18);
+    });
+    strata.forEach((st, idx) => {
+      const lx = rightX + 12 + idx * 118;
+      ctx.fillStyle = st.color;
+      ctx.fillRect(lx, topY + 10, 10, 10);
+      ctx.fillStyle = "#334155";
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(st.label, lx + 14, topY + 19);
+    });
+  }
+  ctx.textAlign = "left";
+}
+
+function drawForecastingRobustnessCanvas(ctx, w, h, snap) {
+  const rob = Array.isArray(snap.robustness_summary) ? snap.robustness_summary : [];
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>CGM sensor fault robustness curves</h3>" +
+    "<p>Left: subject-level MAE across 0, 5, 15, and 30 minutes of CGM signal dropout with causal last-observation-carried-forward (LOCF). Right: clean vs colored AR(1) noise (10 mg/dL) vs 10-minute sensor lag. Predictions are always scored against unperturbed future glucose.</p>";
+
+  if (!rob.length) {
+    drawEmptyForecastingCanvas(ctx, w, h, "No CGM robustness benchmark table found in this study folder.");
+    return;
+  }
+
+  const palette = ["#1b4965", "#2a7f62", "#b45309", "#9b2226"];
+  const models = [...new Set(rob.map((r) => r.model_id))];
+  const maxY = Math.max(22, ...rob.map((r) => Number(r.mean_subject_mae) || 0)) * 1.12;
+  const minY = Math.max(0, Math.min(...rob.map((r) => Number(r.mean_subject_mae) || 0)) * 0.85);
+
+  const lx = 58;
+  const lw = 365;
+  const ty = 58;
+  const ph = h - 118;
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("A. Dropout + LOCF Duration (0 → 30 min)", lx, 34);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(lx, ty, lw, ph);
+
+  const dropRows = rob.filter((r) => r.family === "clean" || r.family === "dropout_locf");
+  models.forEach((mid, idx) => {
+    const pts = dropRows
+      .filter((r) => r.model_id === mid)
+      .sort((a, b) => Number(a.severity_value) - Number(b.severity_value));
+    if (!pts.length) return;
+    ctx.strokeStyle = palette[idx % palette.length];
+    ctx.fillStyle = palette[idx % palette.length];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach((pt, pIdx) => {
+      const x = lx + 20 + (Number(pt.severity_value) / 30) * (lw - 40);
+      const y = ty + ph - ((Number(pt.mean_subject_mae) - minY) / Math.max(1, maxY - minY)) * (ph - 24) - 8;
+      if (pIdx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    pts.forEach((pt) => {
+      const x = lx + 20 + (Number(pt.severity_value) / 30) * (lw - 40);
+      const y = ty + ph - ((Number(pt.mean_subject_mae) - minY) / Math.max(1, maxY - minY)) * (ph - 24) - 8;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  });
+  [0, 5, 15, 30].forEach((sev) => {
+    const x = lx + 20 + (sev / 30) * (lw - 40);
+    ctx.fillStyle = "#475569";
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`${sev}m`, x, ty + ph + 18);
+  });
+
+  const rx = 480;
+  const rw = w - rx - 32;
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("B. Clean vs 10 mg/dL Noise vs 10m Delay", rx, 34);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(rx, ty, rw, ph);
+
+  const conds = [
+    { id: "A_clean", label: "Clean", color: "#0f766e" },
+    { id: "C_noise_10mgdl", label: "+10 Noise", color: "#b45309" },
+    { id: "D_delay_10m", label: "10m Delay", color: "#9b2226" }
+  ];
+  const groupW = rw / Math.max(models.length, 1);
+  models.forEach((mid, mIdx) => {
+    const gx = rx + mIdx * groupW + 10;
+    const subW = (groupW - 20) / conds.length;
+    conds.forEach((c, cIdx) => {
+      const row = rob.find((r) => r.model_id === mid && r.condition_id === c.id);
+      const val = Number(row?.mean_subject_mae) || 0;
+      const bh = (val / maxY) * (ph - 34);
+      ctx.fillStyle = c.color;
+      ctx.fillRect(gx + cIdx * subW, ty + ph - bh, Math.max(8, subW - 3), bh);
+    });
+    ctx.fillStyle = "#334155";
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    const shortName = String(mid || "").replace("iints-", "").replace("-glucose-v1", "");
+    ctx.fillText(shortName.slice(0, 14), rx + mIdx * groupW + groupW / 2, ty + ph + 18);
+  });
+
+  models.forEach((mid, idx) => {
+    ctx.fillStyle = palette[idx % palette.length];
+    ctx.fillRect(lx + 12 + idx * 90, ty + 10, 10, 10);
+    ctx.fillStyle = "#334155";
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    const shortName = String(mid || "").replace("iints-", "").replace("-glucose-v1", "");
+    ctx.fillText(shortName.slice(0, 11), lx + 25 + idx * 90, ty + 19);
+  });
+}
+
+function drawForecastingSandboxCanvas(ctx, w, h, result) {
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>12-sample CGM trajectory &amp; +30 min model predictions (<code>clinical_use=false</code>)</h3>" +
+    "<p>Plots the 12 input readings from <code>t − 55 min</code> to <code>t = 0 min</code> alongside the perturbed sensor view and each restored model's +30 min research forecast. Never use these values for insulin dosing.</p>";
+
+  if (!result || !Array.isArray(result.clean_window_mgdl)) {
+    drawEmptyForecastingCanvas(ctx, w, h, "Click 'Evaluate window' above to compute +30 min research forecasts.");
+    return;
+  }
+
+  const clean = result.clean_window_mgdl;
+  const pert = result.perturbed_window_mgdl || clean;
+  const preds = result.predictions || [];
+  const offsets = result.sample_offsets_minutes || [-55, -50, -45, -40, -35, -30, -25, -20, -15, -10, -5, 0];
+  const horizon = Number(preds[0]?.horizon_minutes || 30);
+
+  const allVals = [
+    ...clean,
+    ...pert,
+    ...preds.flatMap((p) => [
+      Number(p.clean_predicted_mgdl),
+      Number(p.perturbed_predicted_mgdl),
+      Number(p.lower_90_mgdl),
+      Number(p.upper_90_mgdl)
+    ])
+  ].filter(Number.isFinite);
+
+  const minG = Math.min(55, Math.floor((Math.min(...allVals) - 12) / 10) * 10);
+  const maxG = Math.max(210, Math.ceil((Math.max(...allVals) + 15) / 10) * 10);
+
+  const pad = { left: 62, right: 230, top: 48, bottom: 48 };
+  const pw = w - pad.left - pad.right;
+  const ph = h - pad.top - pad.bottom;
+  const xScale = (minOffset) => pad.left + ((minOffset + 55) / (55 + horizon)) * pw;
+  const yScale = (mgdl) => pad.top + (1 - (mgdl - minG) / Math.max(1, maxG - minG)) * ph;
+
+  // Target 70-180 mg/dL band
+  const y180 = yScale(Math.min(maxG, 180));
+  const y70 = yScale(Math.max(minG, 70));
+  ctx.fillStyle = "rgba(22, 163, 74, 0.08)";
+  ctx.fillRect(pad.left, y180, pw, Math.max(0, y70 - y180));
+
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(pad.left, pad.top, pw, ph);
+
+  // Origin t = 0 vertical line
+  const xOrigin = xScale(0);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(xOrigin, pad.top);
+  ctx.lineTo(xOrigin, pad.top + ph);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  [70, 180].forEach((lvl) => {
+    if (lvl >= minG && lvl <= maxG) {
+      const y = yScale(lvl);
+      ctx.strokeStyle = lvl === 70 ? "#dc2626" : "#d97706";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#475569";
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(`${lvl}`, pad.left - 8, y + 4);
+    }
+  });
+
+  // Clean window trajectory
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  clean.forEach((val, idx) => {
+    const x = xScale(offsets[idx]);
+    const y = yScale(val);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Perturbed window trajectory if active
+  if (result.perturbation !== "clean") {
+    ctx.strokeStyle = "#dc2626";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 3]);
+    ctx.beginPath();
+    pert.forEach((val, idx) => {
+      const x = xScale(offsets[idx]);
+      const y = yScale(val);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const palette = ["#1b4965", "#2a7f62", "#b45309", "#7c2d12"];
+  const xTarget = xScale(horizon);
+  preds.forEach((p, idx) => {
+    const color = palette[idx % palette.length];
+    const yPred = yScale(Number(p.perturbed_predicted_mgdl));
+    const yOrigin = yScale(pert[pert.length - 1]);
+    const xJitter = xTarget + (idx - (preds.length - 1) / 2) * 4;
+
+    if (Number.isFinite(Number(p.lower_90_mgdl)) && Number.isFinite(Number(p.upper_90_mgdl))) {
+      const yLo = yScale(Number(p.lower_90_mgdl));
+      const yHi = yScale(Number(p.upper_90_mgdl));
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(xJitter, yHi);
+      ctx.lineTo(xJitter, yLo);
+      ctx.moveTo(xJitter - 3, yHi);
+      ctx.lineTo(xJitter + 3, yHi);
+      ctx.moveTo(xJitter - 3, yLo);
+      ctx.lineTo(xJitter + 3, yLo);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(xOrigin, yOrigin);
+    ctx.lineTo(xJitter, yPred);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(xJitter, yPred, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    const legendY = pad.top + 16 + idx * 52;
+    ctx.fillStyle = color;
+    ctx.fillRect(pad.left + pw + 14, legendY - 9, 10, 10);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    const shortName = String(p.model_id || "").replace("iints-", "").replace("-glucose-v1", "");
+    ctx.fillText(shortName, pad.left + pw + 28, legendY);
+    ctx.fillStyle = "#475569";
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.fillText(
+      `+${horizon}m: ${formatNum(p.perturbed_predicted_mgdl, 1)} mg/dL (Δ${p.delta_mgdl >= 0 ? "+" : ""}${formatNum(p.delta_mgdl, 1)})`,
+      pad.left + pw + 28,
+      legendY + 15
+    );
+    if (Number.isFinite(Number(p.lower_90_mgdl)) && Number.isFinite(Number(p.upper_90_mgdl))) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px ui-monospace, monospace";
+      ctx.fillText(
+        `90% CI: [${formatNum(p.lower_90_mgdl, 1)}, ${formatNum(p.upper_90_mgdl, 1)}]`,
+        pad.left + pw + 28,
+        legendY + 29
+      );
+    }
+  });
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`12-Sample Input (−55m → 0m) & +${horizon}m Research Predictions · ${result.perturbation_label}`, pad.left, 28);
+  ctx.fillStyle = "#475569";
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("t − 55 min", pad.left + 28, pad.top + ph + 20);
+  ctx.fillText("t = 0 (origin)", xOrigin, pad.top + ph + 20);
+  ctx.fillText(`t + ${horizon} min`, xTarget, pad.top + ph + 20);
+  ctx.textAlign = "left";
+}
+
+function drawForecastingEdgeCanvas(ctx, w, h, snap) {
+  const edge = Array.isArray(snap.edge_summary) ? snap.edge_summary : [];
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>Batch-size-1 local inference latency (P50 vs P99) &amp; ONNX numerical parity</h3>" +
+    "<p>Single-window latency measured locally without multi-sample batching inflation. Exported ONNX Runtime models verify maximum absolute parity discrepancy &lt; 10⁻³ mg/dL against PyTorch checkpoints.</p>";
+
+  if (!edge.length) {
+    drawEmptyForecastingCanvas(ctx, w, h, "No edge latency summary found in this study folder yet.");
+    return;
+  }
+
+  const pad = { left: 68, right: 44, top: 58, bottom: 62 };
+  const pw = w - pad.left - pad.right;
+  const ph = h - pad.top - pad.bottom;
+  const maxLat = Math.max(0.05, ...edge.map((r) => Number(r.p99_latency_ms) || 0)) * 1.2;
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("Batch-Size-1 Local Inference Latency: Median (P50) vs Tail (P99) in Milliseconds", pad.left, 34);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(pad.left, pad.top, pw, ph);
+
+  const step = pw / edge.length;
+  edge.forEach((row, idx) => {
+    const p50 = Number(row.median_latency_ms) || 0;
+    const p99 = Number(row.p99_latency_ms) || 0;
+    const h50 = (p50 / maxLat) * (ph - 30);
+    const h99 = (p99 / maxLat) * (ph - 30);
+    const gx = pad.left + idx * step + step * 0.2;
+    const bw = step * 0.28;
+
+    ctx.fillStyle = "#0f766e";
+    ctx.fillRect(gx, pad.top + ph - h50, bw, h50);
+    ctx.fillStyle = "#9b2226";
+    ctx.fillRect(gx + bw + 6, pad.top + ph - h99, bw, h99);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`${p50.toFixed(3)}ms`, gx + bw / 2, pad.top + ph - h50 - 6);
+    ctx.fillText(`${p99.toFixed(3)}ms`, gx + bw * 1.5 + 6, pad.top + ph - h99 - 6);
+
+    ctx.fillStyle = "#334155";
+    ctx.font = "11px system-ui, sans-serif";
+    const shortName = String(row.model_id || "").replace("iints-", "").replace("-glucose-v1", "");
+    ctx.fillText(shortName, pad.left + idx * step + step / 2, pad.top + ph + 20);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(`|Δ|=${formatNum(row.max_parity_diff_mgdl, 6)}`, pad.left + idx * step + step / 2, pad.top + ph + 36);
+  });
+
+  ctx.fillStyle = "#0f766e";
+  ctx.fillRect(pad.left + 14, pad.top + 12, 10, 10);
+  ctx.fillStyle = "#334155";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("Median P50 (ms)", pad.left + 28, pad.top + 21);
+
+  ctx.fillStyle = "#9b2226";
+  ctx.fillRect(pad.left + 148, pad.top + 12, 10, 10);
+  ctx.fillStyle = "#334155";
+  ctx.fillText("Tail P99 (ms)", pad.left + 162, pad.top + 21);
+}
+
+$("forecasting-study-dir-browse-btn")?.addEventListener("click", async () => {
+  const chosen = await chooseLocalPath({
+    inputId: "forecasting-study-dir",
+    buttonId: "forecasting-study-dir-browse-btn",
+    statusId: "forecasting-status",
+    title: "Choose a forecasting study / Model Registry folder",
+    directory: true,
+    selectedLabel: "Forecasting study folder selected"
+  });
+  if (chosen && engineCompatible) await loadForecastingWorkbench();
+});
+
+$("forecasting-data-path-browse-btn")?.addEventListener("click", async () => {
+  const dataset = $("forecasting-dataset").value;
+  if (dataset === "carelink") {
+    await chooseLocalPath({
+      inputId: "forecasting-data-path",
+      buttonId: "forecasting-data-path-browse-btn",
+      statusId: "forecasting-status",
+      title: "Choose a personal CareLink CSV export (exploratory only)",
+      directory: false,
+      filters: [{ name: "CareLink CSV", extensions: ["csv"] }],
+      selectedLabel: "CareLink CSV selected"
+    });
+  } else {
+    await chooseLocalPath({
+      inputId: "forecasting-data-path",
+      buttonId: "forecasting-data-path-browse-btn",
+      statusId: "forecasting-status",
+      title: "Choose the folder containing official OhioT1DM XML files",
+      directory: true,
+      selectedLabel: "OhioT1DM XML folder selected"
+    });
+  }
+});
+
+$("forecasting-edge-bundle-browse-btn")?.addEventListener("click", async () => {
+  const chosen = await chooseLocalPath({
+    inputId: "forecasting-edge-bundle",
+    buttonId: "forecasting-edge-bundle-browse-btn",
+    statusId: "forecasting-edge-status",
+    title: "Choose an exported .iints_edge.json or .onnx artifact",
+    directory: false,
+    filters: [{ name: "IINTS Edge Bundle / ONNX", extensions: ["json", "onnx"] }],
+    selectedLabel: "Edge artifact selected"
+  });
+  if (chosen) updateDefaultEdgeCommands(chosen);
+});
+
+$("forecasting-dataset")?.addEventListener("change", () => refreshActionAvailability());
+$("forecasting-study-dir")?.addEventListener("input", () => refreshActionAvailability());
+$("forecasting-data-path")?.addEventListener("input", () => refreshActionAvailability());
+$("forecasting-edge-bundle")?.addEventListener("input", () => {
+  updateDefaultEdgeCommands($("forecasting-edge-bundle").value.trim());
+  refreshActionAvailability();
+});
+
+$("forecasting-load-study-btn")?.addEventListener("click", loadForecastingWorkbench);
+$("forecasting-validate-btn")?.addEventListener("click", validateForecastingDatasetAction);
+$("forecasting-baselines-btn")?.addEventListener("click", runForecastingBaselinesAction);
+$("forecasting-train-study-btn")?.addEventListener("click", runForecastingStudyAction);
+$("forecasting-open-report-btn")?.addEventListener("click", () =>
+  openPath(forecastingSnapshot?.report_md_path, "forecasting-status")
+);
+$("forecasting-open-dashboard-btn")?.addEventListener("click", () =>
+  openPath(forecastingSnapshot?.dashboard_png_path, "forecasting-status")
+);
+$("forecasting-reveal-study-btn")?.addEventListener("click", () =>
+  revealPath(forecastingSnapshot?.study_dir, "forecasting-status")
+);
+
+$("forecasting-window-preset")?.addEventListener("change", () => {
+  const preset = $("forecasting-window-preset").value;
+  if (FORECASTING_WINDOW_PRESETS[preset]) {
+    $("forecasting-window-values").value = FORECASTING_WINDOW_PRESETS[preset];
+    void evaluateForecastingSandboxWindow();
+  }
+});
+$("forecasting-window-perturbation")?.addEventListener("change", () => {
+  void evaluateForecastingSandboxWindow();
+});
+$("forecasting-predict-window-btn")?.addEventListener("click", () => {
+  void evaluateForecastingSandboxWindow();
+});
+
+$("forecasting-edge-bench-btn")?.addEventListener("click", runForecastingEdgeBenchmarkAction);
+$("forecasting-edge-copy-cmd-btn")?.addEventListener("click", async () => {
+  const text = $("forecasting-edge-commands").textContent || "";
+  try {
+    await navigator.clipboard.writeText(text);
+    setText("forecasting-edge-status", "Copied Jetson Orin Nano TensorRT & worker commands to clipboard.");
+  } catch (error) {
+    setText("forecasting-edge-status", `Clipboard copy unavailable: ${errorMessage(error)}`);
+  }
+});
+
+document.querySelectorAll("[data-fc-chart]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-fc-chart]").forEach((b) => b.classList.remove("is-active"));
+    btn.classList.add("is-active");
+    renderForecastingChart(btn.dataset.fcChart);
+    if (btn.dataset.fcChart === "sandbox" && !forecastingSandboxResult && engineCompatible) {
+      void evaluateForecastingSandboxWindow({ silentStatus: true });
+    }
+  });
+});
+
+document.querySelectorAll("[data-fc-table]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-fc-table]").forEach((b) => b.classList.remove("is-active"));
+    btn.classList.add("is-active");
+    renderForecastingEvidenceTable(btn.dataset.fcTable);
+  });
+});
+
+// ============================================================================
+// Overview Executive Counters & Command Palette (Ctrl+K)
+// ============================================================================
+
+function renderOverviewForecasting(payload) {
+  const caps = payload?.capabilities;
+  if (!caps) {
+    setText("ov-kpi-forecasting", "Not checked");
+    setText("ov-kpi-forecasting-sub", "Runtime availability has not been verified");
+    return;
+  }
+  const count = Array.isArray(payload.registry_entries) ? payload.registry_entries.length : 0;
+  setText("ov-kpi-forecasting", payload.study_loaded ? `${count} registered ${count === 1 ? "model" : "models"}` : "No study loaded");
+  const runtime = caps.onnxruntime_available === true ? "ONNX Runtime available"
+    : caps.onnxruntime_available === false ? "ONNX Runtime missing" : "ONNX Runtime not checked";
+  setText("ov-kpi-forecasting-sub", `${payload.dataset_id || "Local forecasting"} · ${runtime}`);
+}
+
+async function refreshOverviewCounters() {
+  try {
+    const wfPayload = await call("list_workflows");
+    const count = (wfPayload.workflows || []).length;
+    if (count) {
+      workflows = wfPayload.workflows;
+      setText("ov-kpi-protocols", String(count));
+      setText("ov-kpi-protocols-sub", "Seeded deterministic scenarios");
+    }
+  } catch (_err) {
+    // Keep default indicator if workflows are unavailable
+  }
+
+  try {
+    const fcPayload = await call("forecasting_workbench_status", {
+      studyDir: $("forecasting-study-dir")?.value.trim() || "results/neural_forecasting_v1"
+    });
+    renderOverviewForecasting(fcPayload);
+  } catch (_err) {
+    renderOverviewForecasting(null);
+    setText("ov-kpi-forecasting", "Check unavailable");
+  }
+}
+
+$("ov-jump-run-btn")?.addEventListener("click", () => setActiveView("run"));
+$("ov-jump-forecasting-btn")?.addEventListener("click", () => setActiveView("forecasting"));
+$("ov-jump-results-btn")?.addEventListener("click", () => setActiveView("results"));
+$("ov-jump-research-btn")?.addEventListener("click", () => setActiveView("research"));
+
+const COMMAND_PALETTE_ITEMS = [
+  { title: "Go to Overview", subtitle: "Workbench command center & diagnostics", badge: "Ctrl+1", run: () => setActiveView("overview") },
+  { title: "Go to Run Protocols", subtitle: "Select and execute seeded simulation scenarios", badge: "Ctrl+2", run: () => setActiveView("run") },
+  { title: "Go to Inspect Results & Digital Twin", subtitle: "Glucose trajectories, compartment fluxes, and MDMP check", badge: "Ctrl+3", run: () => setActiveView("results") },
+  { title: "Go to Reproducibility Package", subtitle: "FAIR RO-Crate metadata, checksums, and audit export", badge: "Ctrl+4", run: () => setActiveView("reproducibility") },
+  { title: "Go to Neural Forecasting & Jetson Edge", subtitle: "Persistence, Ridge, PyTorch GRU/TCN, CGM faults & ONNX latency", badge: "Ctrl+5", run: () => setActiveView("forecasting") },
+  { title: "Go to Local AI Review", subtitle: "Summarize deterministic SDK outputs with local Ollama", badge: "Ctrl+6", run: () => setActiveView("ai") },
+  { title: "Go to Foundation AI & Visualizer", subtitle: "GlucoFM v2 reproduction & Clarke Error Grid", badge: "Ctrl+7", run: () => setActiveView("foundation") },
+  { title: "Go to Cross-Scale Research Tools", subtitle: "AlphaFold 3D, SBML/libRoadRunner, COPASI, CellML, FMI, BindingDB", badge: "Ctrl+8", run: () => setActiveView("research") },
+  { title: "Go to Scientific Portfolio", subtitle: "Traceable local evidence dossier & manifest", badge: "Ctrl+9", run: () => setActiveView("eucys") },
+  { title: "Go to Evidence Sources", subtitle: "Curated scientific portals and integration boundaries", badge: "View", run: () => setActiveView("evidence") },
+  { title: "Go to Settings & Maintenance", subtitle: "Default paths, seeds, Ollama host, and SDK/App updates", badge: "Ctrl+,", run: () => setActiveView("settings") },
+  { title: "Action: Run Engine Diagnostics", subtitle: "Verify Python SDK, PyTorch, ONNX Runtime, Ollama, and optional modules", badge: "Action", run: () => { setActiveView("overview"); void runDiagnostics(); } },
+  { title: "Action: Load Saved Neural Forecasting Study", subtitle: "Reload Model Registry, robustness tables, and ONNX benchmarks", badge: "Action", run: () => { setActiveView("forecasting"); void loadForecastingWorkbench(); } },
+  { title: "Action: Open Default Output Folder", subtitle: "Reveal configured simulation output directory", badge: "Action", run: () => { void openOutputFolder(); } },
+  { title: "Action: Open Workbench User Guide", subtitle: "Open official documentation in default browser", badge: "Docs", run: () => { void openUserGuide(); } }
+];
+
+let cmdPaletteFiltered = [...COMMAND_PALETTE_ITEMS];
+let cmdPaletteSelectedIndex = 0;
+
+function renderCommandPaletteList() {
+  const list = $("command-palette-list");
+  if (!list) return;
+  list.replaceChildren();
+  if (!cmdPaletteFiltered.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No matching workspace or action.";
+    list.appendChild(empty);
+    return;
+  }
+  cmdPaletteFiltered.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `cmd-palette-item${idx === cmdPaletteSelectedIndex ? " is-selected" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(idx === cmdPaletteSelectedIndex));
+    btn.innerHTML = `<div><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.subtitle)}</small></div><span class="cmd-palette-meta">${escapeHtml(item.badge)}</span>`;
+    btn.addEventListener("click", () => {
+      closeCommandPalette();
+      item.run();
+    });
+    list.appendChild(btn);
+  });
+}
+
+function openCommandPalette() {
+  const backdrop = $("command-palette-backdrop");
+  const input = $("command-palette-input");
+  if (!backdrop || !input) return;
+  backdrop.hidden = false;
+  input.value = "";
+  cmdPaletteFiltered = [...COMMAND_PALETTE_ITEMS];
+  cmdPaletteSelectedIndex = 0;
+  renderCommandPaletteList();
+  input.focus();
+}
+
+function closeCommandPalette() {
+  const backdrop = $("command-palette-backdrop");
+  if (backdrop) backdrop.hidden = true;
+}
+
+$("cmd-palette-open-btn")?.addEventListener("click", openCommandPalette);
+$("command-palette-close-btn")?.addEventListener("click", closeCommandPalette);
+$("command-palette-backdrop")?.addEventListener("click", (event) => {
+  if (event.target === $("command-palette-backdrop")) closeCommandPalette();
+});
+$("command-palette-input")?.addEventListener("input", () => {
+  const q = $("command-palette-input").value.trim().toLowerCase();
+  cmdPaletteFiltered = COMMAND_PALETTE_ITEMS.filter(
+    (item) => !q || item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q) || item.badge.toLowerCase().includes(q)
+  );
+  cmdPaletteSelectedIndex = 0;
+  renderCommandPaletteList();
+});
+$("command-palette-input")?.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    if (cmdPaletteFiltered.length) {
+      cmdPaletteSelectedIndex = (cmdPaletteSelectedIndex + 1) % cmdPaletteFiltered.length;
+      renderCommandPaletteList();
+    }
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    if (cmdPaletteFiltered.length) {
+      cmdPaletteSelectedIndex = (cmdPaletteSelectedIndex - 1 + cmdPaletteFiltered.length) % cmdPaletteFiltered.length;
+      renderCommandPaletteList();
+    }
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const chosen = cmdPaletteFiltered[cmdPaletteSelectedIndex];
+    if (chosen) {
+      closeCommandPalette();
+      chosen.run();
+    }
+  }
+});
 initializeNativeInteractionPolicy();
 initializeFormState();
 initializeMoleculeViewer();

@@ -53,7 +53,7 @@ def evidence() -> dict:
         pytest.skip(
             "No forecast evidence exported; run research/export_desktop_evidence.py"
         )
-    return json.loads(EVIDENCE.read_text())
+    return json.loads(EVIDENCE.read_text(encoding="utf-8"))
 
 
 def _dig(payload, path):
@@ -128,7 +128,7 @@ def test_per_subject_zone_a_range_matches_summary(evidence):
 
 def test_csp_permits_loading_the_evidence_file():
     """Without 'self' in connect-src the packaged app cannot fetch the JSON."""
-    csp = json.loads(TAURI_CONF.read_text())["app"]["security"]["csp"]
+    csp = json.loads(TAURI_CONF.read_text(encoding="utf-8"))["app"]["security"]["csp"]
     connect = next(
         (d for d in csp.split(";") if d.strip().startswith("connect-src")), ""
     )
@@ -136,7 +136,7 @@ def test_csp_permits_loading_the_evidence_file():
 
 
 def test_frontend_falls_back_instead_of_inventing_numbers():
-    source = FRONTEND_MAIN.read_text()
+    source = FRONTEND_MAIN.read_text(encoding="utf-8")
     assert "loadForecastEvidence" in source
     # The synthetic branch must still label itself.
     assert "drawSyntheticBanner" in source

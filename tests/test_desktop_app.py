@@ -854,7 +854,16 @@ def test_tauri_workbench_is_sober_responsive_and_documented() -> None:
     assert "linear-gradient" not in frontend_css
     assert "box-shadow: var(--shadow)" not in frontend_css
     assert "@media (max-width: 1040px)" in frontend_css
-    assert "@media (max-width: 520px)" in frontend_css
+    # The native app supports windows down to 720px, rather than phone sizes.
+    # Its single-column layout must activate before that supported minimum.
+    narrow_breakpoints = [int(width) for width in re.findall(
+        r"@media\s*\(max-width:\s*(\d+)px\)", frontend_css
+    )]
+    assert narrow_breakpoints
+    assert min(narrow_breakpoints) >= max(
+        window["minWidth"] for window in tauri_config["app"]["windows"]
+    )
+    assert "grid-template-columns: 1fr" in frontend_css
     assert "overflow-x: auto" in frontend_css
     assert all(window.get("devtools") is False for window in tauri_config["app"]["windows"])
     assert "documentation fixture" in guide
