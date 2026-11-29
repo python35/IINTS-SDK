@@ -12,9 +12,9 @@
     "check": "node --check ./frontend/main.js && node --check ./frontend/remote-compute.js && node ./scripts/check-static.mjs && node ./scripts/check-compartment-view.mjs && node ./scripts/check-digital-twin.mjs && node ./scripts/check-workflow.mjs && node ./scripts/check-remote-compute.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.0.0"
+    "@tauri-apps/api": "~2.12.5"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0"
+    "@tauri-apps/cli": "~2.12.6"
   }
 }
