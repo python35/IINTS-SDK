@@ -13,6 +13,8 @@
 
 ## Quick Start
 
+The core SDK and headless Jetson worker support Python 3.10–3.14. Reporting and desktop-engine extras (`reports`, `full`, `tauri-engine`, `desktop-all`) require Python 3.11–3.14 because security-fixed Pillow 13 requires Python 3.11 or newer.
+
 ```bash
 python -m pip install -U "iints-sdk-python35[full,mdmp,research,edge]"
 iints demo

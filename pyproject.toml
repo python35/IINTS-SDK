@@ -56,7 +56,7 @@ reports = [
   "fpdf2>=2.8.0,<3.0.0",
   "matplotlib>=3.5.0,<4.0.0",
   "openpyxl>=3.0.0,<4.0.0",
-  "pillow>=12.3.0,<13.0.0",
+  "pillow>=13.0.0,<14.0.0",
   "SciencePlots>=2.1.0,<3.0.0",
   "seaborn>=0.11.0,<1.0.0",
 ]
@@ -65,7 +65,7 @@ full = [
   "matplotlib>=3.5.0,<4.0.0",
   "openpyxl>=3.0.0,<4.0.0",
   "pyserial>=3.5,<4.0",
-  "pillow>=12.3.0,<13.0.0",
+  "pillow>=13.0.0,<14.0.0",
   "SciencePlots>=2.1.0,<3.0.0",
   "seaborn>=0.11.0,<1.0.0",
 ]
@@ -127,7 +127,7 @@ tauri-engine = [
   "libroadrunner>=2.9.2,<3.0.0",
   "matplotlib>=3.5.0,<4.0.0",
   "openpyxl>=3.0.0,<4.0.0",
-  "pillow>=12.3.0,<13.0.0",
+  "pillow>=13.0.0,<14.0.0",
   "plotly>=5.18.0,<7.0.0",
   "seaborn>=0.11.0,<1.0.0",
 ]
@@ -141,7 +141,7 @@ desktop-all = [
   "onnx>=1.22.0,<2.0.0",
   "onnxscript>=0.1.0,<1.0.0",
   "openpyxl>=3.0.0,<4.0.0",
-  "pillow>=12.3.0,<13.0.0",
+  "pillow>=13.0.0,<14.0.0",
   "plotly>=5.18.0,<7.0.0",
   "pyarrow>=12.0.0,<26.0.0",
   "pyinstaller>=6.11.0,<7.0.0",

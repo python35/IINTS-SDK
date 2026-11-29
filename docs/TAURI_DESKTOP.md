@@ -33,7 +33,7 @@ The native shell delegates scientific operations to the Python SDK. On first lau
 visible terminal, creates `~/.iints-af/python-engine`, and installs the supported SDK package.
 Return to the app and select **Refresh versions** when the terminal completes.
 
-This bootstrap needs Python `3.10` through `3.14`. The app checks common macOS Python.org,
+This bootstrap needs Python `3.11` through `3.14`. The app checks common macOS Python.org,
 Homebrew, and MacPorts locations in addition to the application `PATH`. Advanced users can still
 set `IINTS_PYTHON` explicitly. See [Desktop App Installation](APP_INSTALL.md) for manual recovery.
 

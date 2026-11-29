@@ -1,6 +1,6 @@
 # IINTS-AF Research Workbench beta 0.2.15
 
-Companion desktop app for SDK **1.5.38**. Update the application and the Python engine separately in Settings.
+Companion desktop app for SDK **1.5.38**. Update the application and the Python engine separately in Settings. The desktop Python engine now requires Python 3.11–3.14 for security-fixed Pillow 13; the headless Jetson worker continues to support Python 3.10.
 
 ## Remote Jetson
 

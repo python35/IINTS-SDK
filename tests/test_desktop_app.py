@@ -920,7 +920,7 @@ def test_tauri_app_exposes_sdk_update_actions_safely() -> None:
     assert "build_sdk_install_command_text" in rust_source
     assert "build_sdk_maintenance_command_text" in rust_source
     assert "managed_python_engine_path" in rust_source
-    assert "Python 3.10-3.14" in rust_source
+    assert "Python 3.11-3.14" in rust_source
     assert "import iints_desktop.tauri_bridge" in rust_source
     assert "iints-sdk-python35[desktop-all]" in rust_source
     assert "github.com" in rust_source

@@ -341,7 +341,7 @@ fn run_python_bridge(args: &[String]) -> Result<Value, String> {
         }
     }
     Err(format!(
-        "The IINTS Python research engine is not installed or could not be found. Open Settings and choose 'Install or update Python SDK'. The app will create a private engine under ~/.iints-af when Python 3.10-3.14 is available. Advanced users may instead set IINTS_PYTHON.\nAttempts:\n{}",
+        "The IINTS Python research engine is not installed or could not be found. Open Settings and choose 'Install or update Python SDK'. The app will create a private engine under ~/.iints-af when Python 3.11-3.14 is available. Advanced users may instead set IINTS_PYTHON.\nAttempts:\n{}",
         attempts.join("\n")
     ))
 }
@@ -1876,9 +1876,11 @@ fn validate_open_target(path: &Path) -> Result<(), String> {
 fn build_sdk_update_command_parts() -> Result<Vec<String>, String> {
     let candidate = python_candidates()
         .into_iter()
-        .find(python_candidate_has_iints_sdk)
+        .find(|candidate| {
+            python_candidate_is_supported(candidate) && python_candidate_has_iints_sdk(candidate)
+        })
         .ok_or_else(|| {
-            "Could not find a Python interpreter with iints-sdk-python35 installed. Set IINTS_PYTHON to the correct executable before updating.".to_string()
+            "Could not find a Python 3.11-3.14 interpreter with iints-sdk-python35 installed. Set IINTS_PYTHON to the correct executable before updating.".to_string()
         })?;
     let mut parts = vec![candidate.program];
     parts.extend(candidate.prefix_args);
@@ -1912,7 +1914,7 @@ fn python_candidate_is_supported(candidate: &PythonCandidate) -> bool {
     command.args(&candidate.prefix_args);
     command.args([
         "-c",
-        "import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 15) else 1)",
+        "import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] < (3, 15) else 1)",
     ]);
     command.stdout(Stdio::null()).stderr(Stdio::null());
     command
@@ -2023,7 +2025,7 @@ fn build_sdk_install_command_text() -> Result<String, String> {
         .filter(|item| item.program != engine_candidate.program)
         .find(python_candidate_is_supported)
         .ok_or_else(|| {
-            "Python 3.10-3.14 was not found. Install a current Python from https://www.python.org/downloads/ and then use this button again.".to_string()
+            "Python 3.11-3.14 was not found. Install a current Python from https://www.python.org/downloads/ and then use this button again.".to_string()
         })?;
     let mut create_parts = vec![candidate.program];
     create_parts.extend(candidate.prefix_args);
