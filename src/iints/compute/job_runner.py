@@ -26,6 +26,7 @@ from iints.compute.contracts import (
     load_remote_experiment_yaml,
     utc_now_iso,
 )
+from iints.forecasting.models.base import WindowForecaster
 from iints.forecasting import (
     ForecastingExperimentConfig,
     GRUGlucosePredictor,
@@ -281,6 +282,7 @@ def _execute_edge_benchmark(
     trtexec_path = env_info.get("tensorrt", {}).get("trtexec_path")
     results: List[Dict[str, Any]] = []
 
+    m: WindowForecaster
     for idx, arch in enumerate(eb.architectures):
         _write_progress(
             job_dir,

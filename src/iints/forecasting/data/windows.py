@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Dict, List
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -223,7 +224,8 @@ def build_partitioned_windows(
     test_parts: List[SplitWindows] = []
     purged_total = 0
 
-    for (subj, split), grp in canonical.groupby(["subject_id", "source_split"], sort=True):
+    for (group_subj, group_split), grp in canonical.groupby(["subject_id", "source_split"], sort=True):
+        subj, split = cast(Any, group_subj), cast(Any, group_split)
         sw = _extract_stream_windows(grp, str(subj), wspec)
         if len(sw) == 0:
             continue

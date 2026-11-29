@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import cast
 import io
 import re
 import sys
@@ -415,7 +416,7 @@ def import_carelink_timeline(
     ].copy()
     auto_basal_df["auto_basal_units"] = auto_basal_df["bolus_units"]
     auto_basal_df = (
-        auto_basal_df.groupby("timestamp_dt", as_index=False)["auto_basal_units"].sum()
+        cast(pd.DataFrame, auto_basal_df.groupby("timestamp_dt", as_index=False)["auto_basal_units"].sum())
         if not auto_basal_df.empty
         else pd.DataFrame(columns=["timestamp_dt", "auto_basal_units"])
     )

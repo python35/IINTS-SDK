@@ -560,6 +560,11 @@ class TCNGlucosePredictor(WindowForecaster):
                 return torch.clamp(last_g + delta, 20.0, 600.0)
 
         mod = _ExportableTCN()
+        assert mod.b1_c1.bias is not None
+        assert mod.b1_c2.bias is not None
+        assert mod.b1_res.bias is not None
+        assert mod.b2_c1.bias is not None
+        assert mod.b2_c2.bias is not None
         with torch.no_grad():
             mod.b1_c1.weight.copy_(torch.tensor(w["b1_w1"], dtype=torch.float32))
             mod.b1_c1.bias.copy_(torch.tensor(w["b1_b1"], dtype=torch.float32))

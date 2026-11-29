@@ -228,6 +228,7 @@ class AdvancedMetabolicModel(BergmanPatientModel):
         carb_intake: float = 0.0,
         delivered_glucagon_mg: float = 0.0,
         current_time: Optional[float] = None,
+        endogenous_plasma_insulin_units: float = 0.0,
         **kwargs: Any,
     ) -> float:
         """Advance the 18-state metabolic model by ``time_step`` minutes.
@@ -270,6 +271,7 @@ class AdvancedMetabolicModel(BergmanPatientModel):
                 carb_intake=carb_intake,
                 delivered_glucagon_mg=delivered_glucagon_mg,
                 current_time=current_time,
+                endogenous_plasma_insulin_units=endogenous_plasma_insulin_units,
             )
         except Exception:
             self.set_state(previous_state)

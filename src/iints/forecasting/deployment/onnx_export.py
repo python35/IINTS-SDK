@@ -225,10 +225,10 @@ def export_model_for_edge(
             if "dynamo" in inspect.signature(torch.onnx.export).parameters:
                 export_kwargs["dynamo"] = False
             try:
-                torch.onnx.export(torch_mod, dummy, str(cand_onnx), **export_kwargs)
+                torch.onnx.export(torch_mod, (dummy,), str(cand_onnx), **export_kwargs)
             except Exception:
                 export_kwargs.pop("dynamo", None)
-                torch.onnx.export(torch_mod, dummy, str(cand_onnx), **export_kwargs)
+                torch.onnx.export(torch_mod, (dummy,), str(cand_onnx), **export_kwargs)
             if ONNX_AVAILABLE:
                 import onnx as _onnx_pkg
 

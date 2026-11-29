@@ -15,6 +15,7 @@ Architecture:
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
+from typing import cast
 import numpy as np
 
 from iints.forecasting.data.preprocessing import TrainOnlyStandardScaler
@@ -516,10 +517,10 @@ class GRUGlucosePredictor(WindowForecaster):
 
         mod = _ExportableGRU()
         with torch.no_grad():
-            mod.gru.weight_ih_l0.copy_(torch.tensor(w["w_ih"], dtype=torch.float32))
-            mod.gru.weight_hh_l0.copy_(torch.tensor(w["w_hh"], dtype=torch.float32))
-            mod.gru.bias_ih_l0.copy_(torch.tensor(w["b_ih"], dtype=torch.float32))
-            mod.gru.bias_hh_l0.copy_(torch.tensor(w["b_hh"], dtype=torch.float32))
+            cast(Any, mod.gru).weight_ih_l0.copy_(torch.tensor(w["w_ih"], dtype=torch.float32))
+            cast(Any, mod.gru).weight_hh_l0.copy_(torch.tensor(w["w_hh"], dtype=torch.float32))
+            cast(Any, mod.gru).bias_ih_l0.copy_(torch.tensor(w["b_ih"], dtype=torch.float32))
+            cast(Any, mod.gru).bias_hh_l0.copy_(torch.tensor(w["b_hh"], dtype=torch.float32))
             mod.head.weight.copy_(torch.tensor(w["w_out"], dtype=torch.float32))
             mod.head.bias.copy_(torch.tensor(w["b_out"], dtype=torch.float32))
         mod.eval()

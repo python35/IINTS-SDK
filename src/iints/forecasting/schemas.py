@@ -8,6 +8,7 @@ entries, and read-only research prediction records (`"clinical_use": False`).
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
+from typing import cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
@@ -141,7 +142,7 @@ class ModelRegistryEntry(BaseModel):
     dataset_sha256: str
     input_length: int
     elapsed_input_span_minutes: float
-    features: List[str] = Field(default_factory=lambda: ["glucose"])
+    features: List[str] = Field(default_factory=lambda: [cast(Literal["glucose"], "glucose")])
     prediction_horizon_minutes: int = 30
     created_utc: str
     training_config: Dict[str, Any]
@@ -167,7 +168,7 @@ class ForecastingExperimentConfig(BaseModel):
     prediction_horizon_minutes: int = 30
     sample_interval_minutes: float = 5.0
     validation_fraction: float = 0.20
-    features: List[Literal["glucose"]] = Field(default_factory=lambda: ["glucose"])
+    features: List[Literal["glucose"]] = Field(default_factory=lambda: [cast(Literal["glucose"], "glucose")])
     ridge_alphas: List[float] = Field(default_factory=lambda: [0.1, 1.0, 10.0, 50.0, 200.0, 1000.0])
     primary_metric: Literal["mae"] = "mae"
     secondary_metrics: List[str] = Field(

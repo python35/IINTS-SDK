@@ -2,11 +2,13 @@ import numpy as np
 import pytest
 
 from iints.core.patient.bergman_model import BergmanPatientModel
+from iints.core.patient.advanced_metabolic_model import AdvancedMetabolicModel
 
 
-def test_bergman_accepts_graft_plasma_input_without_changing_sc_depots():
-    control = BergmanPatientModel(initial_glucose=140)
-    graft = BergmanPatientModel(initial_glucose=140)
+@pytest.mark.parametrize("model_type", [BergmanPatientModel, AdvancedMetabolicModel])
+def test_bergman_accepts_graft_plasma_input_without_changing_sc_depots(model_type):
+    control = model_type(initial_glucose=140)
+    graft = model_type(initial_glucose=140)
     control.update(5, 0.0, endogenous_plasma_insulin_units=0.0)
     graft.update(5, 0.0, endogenous_plasma_insulin_units=0.05)
     control_state = control.get_state()["ode_state"]

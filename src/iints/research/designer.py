@@ -295,7 +295,7 @@ def propose_research_plan(
 
     if template_id == "study_003_cross_simulator":
         per_sim = max(2, n_profiles // 3)
-        cohort: List[PatientSpec] = []
+        cohort = []
         for sim_model in ("hovorka_equilibrium", "bergman", "iints_ode"):
             sub = generate_virtual_cohort(n_profiles=per_sim, seed=seed, unseen_fraction=0.30, model=sim_model)  # type: ignore[arg-type]
             for p in sub:
