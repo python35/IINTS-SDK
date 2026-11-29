@@ -326,7 +326,7 @@ def steady_state_target(reduced: ReducedModel, dt_minutes: float,
     control_input = total_input - float(disturbance_mu_per_min)
     # Each lag settles at the same steady value; propagate it through the chain
     # so the vector is consistent with Ad, Bd rather than assumed.
-    state = np.zeros(reduced.order, dtype=float)
+    state: np.ndarray = np.zeros(reduced.order, dtype=float)
     for _ in range(4000):
         updated = _mm(Ad, state) + Bd * total_input
         if float(np.max(np.abs(updated - state))) < 1e-14 * max(

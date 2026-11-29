@@ -183,7 +183,7 @@ def apply_sensor_fault_model(
     cgm_clean = ig + float(sensor_spec.bias_mgdl) + drift + noise
 
     # 3. Optional compression-low artifact
-    is_compression = np.zeros(n, dtype=bool)
+    is_compression: np.ndarray = np.zeros(n, dtype=bool)
     if sensor_spec.compression_low_at_hour is not None and sensor_spec.compression_low_minutes > 0:
         eval_h = df["eval_hour"].to_numpy(dtype=float)
         c_start = float(sensor_spec.compression_low_at_hour)

@@ -117,7 +117,7 @@ class MealObserver:
             self.continuous_A[i, i] = np.log(noise_ar1_phi) / 5.0
             self.measurement_C[i] = 1
             initial_covariance[i, i] = self.sensor_variance
-        self.x = np.zeros(n)
+        self.x: np.ndarray = np.zeros(n)
         self.P = initial_covariance
         self.Q = np.pad(self.Q, ((0, n - 10), (0, n - 10)))
         # With a colored-noise state, all configured noise variance belongs to

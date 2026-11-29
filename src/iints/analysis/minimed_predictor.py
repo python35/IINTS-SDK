@@ -320,7 +320,7 @@ class MiniMedGrayBoxPredictor:
         mdl = observer.model
         A, _ = observer.transition(step_minutes)
         C = observer.measurement_C
-        x = observer.x.copy()
+        x: np.ndarray = observer.x.copy()
         P = observer.P.copy()
         means = np.empty(horizon_steps, dtype=float)
         stds = np.empty(horizon_steps, dtype=float)

@@ -325,9 +325,9 @@ class TCNGlucosePredictor(WindowForecaster):
         g_channel = arr_tr[:, :, 0] if arr_tr.ndim == 3 else arr_tr
         self.scaler.fit(g_channel)
         diffs_tr = np.diff(g_channel, axis=1) if g_channel.shape[1] > 1 else np.zeros_like(g_channel)
-        self.step_scale = float(max(1.0, np.std(diffs_tr)))
+        self.step_scale = float(max(1.0, float(np.std(diffs_tr))))
         raw_delta_tr = y_tr - g_channel[:, -1]
-        self.delta_scale = float(max(5.0, np.std(raw_delta_tr)))
+        self.delta_scale = float(max(5.0, float(np.std(raw_delta_tr))))
 
         z_tr, _ = self._prepare_3d(arr_tr, check_dims=True)
         norm_delta_tr = raw_delta_tr / self.delta_scale

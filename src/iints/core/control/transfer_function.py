@@ -127,8 +127,8 @@ class TransferFunction:
         """
         numerator, denominator = self._bilinear(dt_minutes)
         order = len(denominator) - 1
-        past_input = np.zeros(order + 1)
-        past_output = np.zeros(order)
+        past_input: np.ndarray = np.zeros(order + 1)
+        past_output: np.ndarray = np.zeros(order)
         values = np.empty(steps, dtype=float)
         for index in range(steps):
             past_input = np.roll(past_input, 1)

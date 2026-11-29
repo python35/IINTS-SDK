@@ -642,7 +642,7 @@ def create_forecaster(spec: AlgorithmSpec) -> GlucoseForecaster:
 
 def _build_blind_view(trace: pd.DataFrame, contract: MissingDataContract) -> pd.DataFrame:
     """Construct the strictly sanitized observable stream allowed by ``contract``."""
-    sensor = trace["cgm_displayed_mgdl"].to_numpy(dtype=float).copy()
+    sensor: np.ndarray = trace["cgm_displayed_mgdl"].to_numpy(dtype=float).copy()
     if contract.impute_before_algorithm == "ffill":
         sensor = pd.Series(sensor).ffill().to_numpy(dtype=float)
     elif not contract.allow_last_valid_observation:

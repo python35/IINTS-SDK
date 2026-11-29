@@ -526,7 +526,7 @@ class WhiteBoxPumpStateEstimator:
         self.i_sc_u_hr: float = self.basal_rate_u_hr
         self.i_p_u_hr: float = self.basal_rate_u_hr
         # Kalman state vector: x_hat = [dG (mg/dL), dG/dt (mg/dL/min), X_action (mg/dL/min)]
-        self.x_hat = np.zeros(3, dtype=float)
+        self.x_hat: np.ndarray = np.zeros(3, dtype=float)
         self.retrospective_residual_mgdl_min: float = 0.0
         self.bayesian_isf_multiplier: float = 1.0
         self.adaptive_tdd_units: float = max(10.0, 2.0 * 24.0 * max(0.3, self.basal_rate_u_hr))
