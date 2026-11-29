@@ -1,0 +1,20 @@
+[Unit]
+Description=IINTS SDK 2.0 Remote Jetson AI Research Worker (Loopback Authenticated)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Documents/IINTS-SDK
+Environment="PATH=%h/.venv-jetson/bin:/usr/local/cuda/bin:/usr/src/tensorrt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PYTHONPATH=%h/Documents/IINTS-SDK/src"
+Environment="IINTS_NODE_ID=jetson-orin-01"
+ExecStart=%h/.venv-jetson/bin/python -m iints.cli.cli compute serve-worker --workspace %h/.local/share/iints-worker --host 127.0.0.1 --port 8775 --node-id jetson-orin-01 --token-path %h/.config/iints/worker.token
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=5600M
+
+[Install]
+WantedBy=default.target

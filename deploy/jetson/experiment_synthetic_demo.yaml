@@ -1,0 +1,32 @@
+schema_version: iints.remote_experiment.v1
+experiment_name: jetson_orin_synthetic_forecasting_demo
+job_type: forecasting_study
+seed: 42
+timeout_seconds: 1800
+max_memory_mb: 4800
+requires_gpu: true
+clinical_use: false
+tags:
+  purpose: end_to_end_jetson_orin_verification
+  dataset_origin: synthetic_iints_virtual_only
+forecasting:
+  dataset: iints_virtual
+  virtual_subjects: 6
+  prediction_horizon_minutes: 30
+  seeds:
+    - 11
+    - 23
+  gru_hidden_size: 32
+  tcn_channels: 16
+  tcn_kernel_size: 3
+  learning_rate: 0.001
+  batch_size: 64
+  max_epochs: 20
+  early_stopping_patience: 6
+  backend: torch
+  device: cuda
+  run_robustness: true
+  export_edge: true
+  compile_tensorrt_fp16: true
+  edge_warmup_runs: 30
+  edge_benchmark_runs: 200

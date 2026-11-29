@@ -88,7 +88,7 @@ def _status(_args: argparse.Namespace) -> int:
             "python_version": sys.version.split()[0],
             "bridge": "iints_desktop.tauri_bridge",
             "bridge_api_version": DESKTOP_BRIDGE_API_VERSION,
-            "features": ["automatic_run_bundle"],
+            "features": ["automatic_run_bundle", "remote_compute"],
             "research_only": True,
             "medical_device": False,
         }
@@ -963,6 +963,8 @@ def _collect_forecasting_study_snapshot(
     rob_paired_rows = _read_csv_records(study_dir / "robustness" / "robustness_paired_degradation.csv")
     rob_cross_rows = _read_csv_records(study_dir / "robustness" / "robustness_cross_model_comparison.csv")
     edge_rows = _read_csv_records(study_dir / "edge_exports" / "edge_benchmark_summary.csv")
+    if not edge_rows:
+        edge_rows = _read_csv_records(study_dir / "edge_benchmark_summary.csv")
 
     edge_dir = study_dir / "edge_exports"
     edge_bundles = (
@@ -1001,7 +1003,7 @@ def _collect_forecasting_study_snapshot(
         "capabilities": _forecasting_runtime_capabilities(),
         "study_dir": str(study_dir),
         "registry_dir": str(reg_path),
-        "study_loaded": bool(summary_rows or registry_entries),
+        "study_loaded": bool(summary_rows or registry_entries or edge_rows),
         "study_mode": study_mode,
         "dataset_id": dataset_id,
         "benchmark_tier": benchmark_tier,
@@ -1599,6 +1601,15 @@ def build_parser() -> argparse.ArgumentParser:
         description="JSON bridge used by the experimental Tauri desktop shell.",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
+
+    remote = subcommands.add_parser("compute-desktop")
+    remote.add_argument("--request", required=True)
+    def compute_desktop(args):
+        from iints_desktop.remote_compute import handle_desktop_compute
+        if len(args.request.encode("utf-8")) > 8192:
+            raise ValueError("Desktop compute request exceeds 8 KiB.")
+        return _ok(handle_desktop_compute(json.loads(args.request)))
+    remote.set_defaults(func=compute_desktop)
 
     status = subcommands.add_parser("status")
     status.set_defaults(func=_status)

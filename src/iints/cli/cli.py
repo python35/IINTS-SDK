@@ -35,6 +35,7 @@ import iints # Import the top-level SDK package
 from iints.ai import prepare_ai_ready_artifacts
 from iints.ai.cli import app as ai_app
 from iints.cli import patient_cli as patient_cli_module
+from iints.cli.compute_cli import compute_app, experiment_app
 from iints.cli.patient_cli import app as patient_app
 from iints.cli.research_cli import app as research_lab_app
 from iints.cli.forecasting_cli import app as forecasting_app
@@ -318,6 +319,8 @@ jetson_app.add_typer(jetson_theory_stress_app, name="theory-stress")
 app.add_typer(safety_app, name="safety")
 app.add_typer(research_lab_app, name="lab")
 app.add_typer(forecasting_app, name="forecasting")
+app.add_typer(compute_app, name="compute")
+app.add_typer(experiment_app, name="experiment")
 
 
 @app.callback(invoke_without_command=True)

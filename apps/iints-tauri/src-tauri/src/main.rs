@@ -175,6 +175,7 @@ fn bridge_working_dir() -> Option<PathBuf> {
 fn python_bridge_timeout(args: &[String]) -> Duration {
     let command = args.first().map(String::as_str).unwrap_or_default();
     let seconds = match command {
+        "compute-desktop" => 300,
         "status"
         | "workflows"
         | "diagnostics"
@@ -191,8 +192,12 @@ fn python_bridge_timeout(args: &[String]) -> Duration {
         "preview" | "mechanistic-inspect" | "copasi-inspect" | "cellml-inspect" | "fmi-inspect" => {
             60
         }
-        "molecule-pae" | "binding-query" | "cellml-validate" | "mdmp-certify"
-        | "academic-bundle" | "forecasting-edge-benchmark" => 300,
+        "molecule-pae"
+        | "binding-query"
+        | "cellml-validate"
+        | "mdmp-certify"
+        | "academic-bundle"
+        | "forecasting-edge-benchmark" => 300,
         "forecasting-run-baselines" => 600,
         "genomics-sim" | "tissue-stress" | "mechanistic-run" | "copasi-run" | "fmi-run" => 900,
         "ai-start" | "ai-ask" => 1_200,
@@ -1360,6 +1365,31 @@ fn validate_forecasting_dataset_kind(dataset: &str) -> Result<String, String> {
     }
 }
 
+fn desktop_compute_args(request: Value) -> Result<Vec<String>, String> {
+    let action = request.get("action").and_then(Value::as_str).unwrap_or("");
+    if ![
+        "nodes", "probe", "refresh", "jobs", "job", "submit", "cancel", "download",
+    ]
+    .contains(&action)
+    {
+        return Err("Unsupported remote compute action".to_string());
+    }
+    let payload = serde_json::to_string(&request).map_err(|err| err.to_string())?;
+    if payload.len() > 8192 {
+        return Err("Desktop compute request exceeds 8 KiB".to_string());
+    }
+    Ok(vec![
+        "compute-desktop".to_string(),
+        "--request".to_string(),
+        payload,
+    ])
+}
+
+#[tauri::command]
+async fn remote_compute(request: Value) -> Result<Value, String> {
+    run_python_bridge_async(desktop_compute_args(request)?).await
+}
+
 #[tauri::command]
 async fn forecasting_workbench_status(
     study_dir: Option<String>,
@@ -2241,6 +2271,7 @@ fn main() {
             generate_scientific_visualizations,
             generate_eucys_playbook,
             forecasting_workbench_status,
+            remote_compute,
             validate_forecasting_dataset,
             run_forecasting_baselines,
             run_forecasting_study,
@@ -2253,6 +2284,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_compute_only_accepts_bounded_allowlisted_requests() {
+        let args = super::desktop_compute_args(serde_json::json!({"action":"nodes"})).unwrap();
+        assert_eq!(args[0], "compute-desktop");
+        assert_eq!(args.len(), 3);
+        assert!(super::desktop_compute_args(serde_json::json!({"action":"shell"})).is_err());
+        assert!(super::desktop_compute_args(
+            serde_json::json!({"action":"submit", "payload":"x".repeat(8192)})
+        )
+        .is_err());
+    }
     use super::*;
 
     #[test]

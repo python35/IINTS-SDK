@@ -52,6 +52,10 @@
             <span>Local AI review</span>
             <kbd class="nav-kbd">6</kbd>
           </button>
+          <button class="nav-item" data-view="compute">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/><path d="M4 4.5h1M4 11.5h1M8 4.5h4M8 11.5h4"/></svg>
+            <span>Remote Jetson</span>
+          </button>
           <details class="nav-toolbox" id="nav-toolbox">
           <summary>Advanced research <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6 3 3 3-3"/></svg></summary>
           <div class="nav-toolbox-items">
@@ -1101,6 +1105,55 @@
         </div>
 
         <pre id="foundation-status" class="status-box compact">Select measured input and trained weights to begin. No benchmark result is preloaded.</pre>
+      </section>
+
+      <section class="panel remote-node-panel" data-view-panel="compute" hidden>
+        <div class="panel-heading"><div><h2>Your compute connection</h2></div><span id="remote-connection-state" role="status">Not connected</span></div>
+        <div class="remote-connect-row">
+          <label>Registered compute node<select id="remote-node"><option value="">Load registered connections</option></select></label>
+          <button id="remote-connect-btn" class="primary" type="button">Check connection</button>
+          <button id="remote-reload-nodes-btn" type="button">Reload connections</button>
+        </div>
+        <p class="field-help">Uses your existing CLI connection and SSH configuration. Jobs continue on the remote worker when you close this app.</p>
+        <div id="remote-hardware" class="remote-hardware-grid" aria-live="polite"><p class="muted">Check a connection to view its GPU, runtimes, memory and disk space.</p></div>
+        <p id="remote-probe-time" class="field-help">Hardware readings are snapshots from the worker, not continuous measurements.</p>
+      </section>
+
+      <section class="panel remote-submit-panel" data-view-panel="compute" hidden>
+        <div class="panel-heading"><h2>Start a remote experiment</h2><p>Runs on the selected node</p></div>
+        <div class="field-grid">
+          <label class="wide-field">Experiment<select id="remote-preset">
+            <option value="synthetic_baselines">Quick synthetic baselines · Persistence &amp; Ridge</option>
+            <option value="synthetic_study">Synthetic neural study · GRU &amp; TCN</option>
+            <option value="ohio_study">OhioT1DM neural study · server dataset</option>
+            <option value="edge_benchmark">Edge benchmark · ONNX / TensorRT when available</option>
+          </select></label>
+          <label>Seed<input id="remote-seed" type="number" min="0" max="2147483647" value="42" /></label>
+          <label>Synthetic subjects<input id="remote-subjects" type="number" min="2" max="50" value="6" /></label>
+          <label>Maximum training epochs<input id="remote-epochs" type="number" min="1" max="100" value="5" /><small class="field-help">For neural studies and edge benchmarks.</small></label>
+          <label id="remote-dataset-field" hidden>OhioT1DM alias on worker<select id="remote-dataset-key"><option value="">Check the remote dataset aliases first</option></select></label>
+        </div>
+        <p id="remote-preset-help" class="field-help">Uses synthetic data generated on the worker. No local patient data is uploaded.</p>
+        <button id="remote-submit-btn" class="primary" type="button" disabled>Submit experiment</button>
+        <p id="remote-submit-status" class="field-help" role="status">Check a connection before submitting.</p>
+      </section>
+
+      <section class="panel remote-queue-panel" data-view-panel="compute" hidden>
+        <div class="panel-heading"><h2>Remote job queue</h2><button id="remote-refresh-btn" type="button">Refresh jobs &amp; readings</button></div>
+        <label class="checkbox-field"><input id="remote-live" type="checkbox" /><span>Refresh queue, selected job and hardware readings every 30 seconds while this screen is open.</span></label>
+        <p id="remote-status" class="field-help" role="status">Select a registered node to begin.</p>
+        <div id="remote-jobs" class="remote-jobs"><p class="muted">No queue loaded.</p></div>
+      </section>
+
+      <section class="panel remote-details-panel" data-view-panel="compute" hidden>
+        <div class="panel-heading"><h2>Selected job</h2><span id="remote-selected-label">No job selected</span></div>
+        <progress id="remote-progress" max="100" value="0" aria-label="Selected remote job progress"></progress>
+        <p id="remote-job-detail" class="field-help">Select a job to inspect its actual progress and logs.</p>
+        <div class="button-row"><button id="remote-job-refresh-btn" type="button" disabled>Refresh logs</button><button id="remote-cancel-btn" class="danger" type="button" disabled>Cancel selected job</button></div>
+        <details class="secondary-details" open><summary>Worker logs · last 64 KiB per stream</summary><pre id="remote-logs" class="status-box remote-log-output" tabindex="0">No logs loaded.</pre></details>
+        <div class="field-control"><label for="remote-output">Local results folder</label><div class="path-picker"><input id="remote-output" value="~/IINTS-Jetson-Results" spellcheck="false" /><button id="remote-output-browse-btn" type="button">Choose folder...</button></div></div>
+        <div class="button-row"><button id="remote-download-btn" class="primary" type="button" disabled>Download &amp; open verified results</button><button id="remote-open-study-btn" type="button" hidden>Open imported study</button></div>
+        <p id="remote-download-status" class="field-help" role="status">Only completed jobs with a matching SHA-256 manifest can be imported.</p>
       </section>
 
       <section class="panel forecasting-panel" data-view-panel="forecasting" hidden>

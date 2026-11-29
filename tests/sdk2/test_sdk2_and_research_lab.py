@@ -89,7 +89,9 @@ def test_interchangeable_virtual_patient_adapters(model_name: str) -> None:
 
 
 def test_sensor_blank_vs_stale_hold_and_recovery_tracking() -> None:
-    pat = PatientSpec(model="iints_ode", initial_glucose_mgdl=130.0, basal_u_per_h=1.2)
+    # This test measures the sensor's blank/stale contract. Use a balanced
+    # physiological reference so its input does not leave the model domain.
+    pat = PatientSpec(model="hovorka_equilibrium", initial_glucose_mgdl=130.0, basal_u_per_h=1.2)
     scen = ScenarioSpec(duration_hours=6.0, warmup_hours=1.0)
     traj = simulate_patient_trajectory(pat, scen, seed=7)
 

@@ -66,11 +66,16 @@ const preview = (csv) => ({ csv_path: csv, row_count: 3,
   bundle: csv === bundle.results_csv ? bundle : null,
 });
 let pendingPreview = null;
+let pendingForecasting = null;
 let forecastingStatus = { study_loaded: false, capabilities: { onnxruntime_available: false } };
 async function invoke(command, args) {
   calls.push({ command, args });
   if (command === "desktop_status") return { sdk_version: "fixture", bridge_api_version: 4, features: ["automatic_run_bundle"] };
-  if (command === "forecasting_workbench_status") return forecastingStatus;
+  if (command === "forecasting_workbench_status") {
+    if (args?.studyDir === "/fixture/slow-study") return await new Promise(resolve => {pendingForecasting = resolve;});
+    if (args?.studyDir === "/fixture/missing-study") throw new Error("Study unavailable");
+    return forecastingStatus;
+  }
   if (command === "run_history") return { history: [] };
   if (command === "list_workflows") return { workflows: [{ key: "booth-demo", title: "Meal", description: "A test", expected_output: "Report" }] };
   if (command === "start_workflow_job") return { job_id: "test-job" };
@@ -179,4 +184,22 @@ forecastingStatus = { study_loaded: true, registry_entries: [{}], dataset_id: "f
 await fire("update-refresh-btn");
 assert.equal(get("ov-kpi-forecasting").textContent, "1 registered model");
 assert.match(get("ov-kpi-forecasting-sub").textContent, /ONNX Runtime available/);
+// Importing another remote study must not retain the old metrics, model bundle
+// or a late response from a previous study request.
+forecastingStatus = {study_loaded: true, is_synthetic: true, registry_entries: [],
+  summary_table: [{model_id: "old-model", mae: 5}], edge_bundles: ["/fixture/old.iints_edge.json"]};
+get("forecasting-study-dir").value = "/fixture/old-study";
+await fire("forecasting-load-study-btn");
+assert.equal(get("fc-metric-best-model").textContent, "5.00 mg/dL");
+assert.equal(get("forecasting-edge-bundle").value, "/fixture/old.iints_edge.json");
+get("forecasting-study-dir").value = "/fixture/slow-study";
+const slowStudy = fire("forecasting-load-study-btn");
+assert.equal(get("fc-metric-best-model").textContent, "Not loaded");
+assert.equal(get("forecasting-edge-bundle").value, "");
+get("forecasting-study-dir").value = "/fixture/missing-study";
+await fire("forecasting-load-study-btn");
+pendingForecasting(forecastingStatus);
+await slowStudy;
+assert.equal(get("fc-metric-best-model").textContent, "Not loaded");
+assert.match(get("forecasting-status").textContent, /Study unavailable/);
 console.log("IINTS run preparation, result handover and stale-response checks passed");

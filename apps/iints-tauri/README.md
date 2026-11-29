@@ -17,6 +17,8 @@ Research only. Not a medical device.
 
 User documentation: [Research Workbench User Guide](../../docs/RESEARCH_WORKBENCH_GUIDE.md)
 
+Remote worker control: [Remote Jetson in Tauri (Dutch)](../../docs/REMOTE_JETSON_TAURI_NL.md). Uses the existing registered compute client for status, typed job submissions, logs, cancellation and checksum-verified study imports. Remote jobs are owned by the worker and survive closing the desktop app.
+
 ## Run Locally
 
 From the repository root:

@@ -10,6 +10,7 @@ const required = [
   "frontend/iints-logo.png",
   "frontend/styles.css",
   "frontend/main.js",
+  "frontend/remote-compute.js",
   "frontend/digital-twin-data.js",
   "scripts/build-brand-icons.py",
   "src-tauri/tauri.conf.json",
@@ -36,6 +37,7 @@ const html = readFileSync(join(appRoot, "frontend/index.html"), "utf8");
 // the check meaningful as that module grows.
 const script =
   readFileSync(join(appRoot, "frontend/main.js"), "utf8") +
+  "\n" + readFileSync(join(appRoot, "frontend/remote-compute.js"), "utf8") +
   "\n" +
   readFileSync(join(appRoot, "frontend/digital-twin-data.js"), "utf8");
 const styles = readFileSync(join(appRoot, "frontend/styles.css"), "utf8");
@@ -220,7 +222,7 @@ if (!html.includes("FMI does not sandbox native code or OS access")) {
   process.exit(1);
 }
 
-for (const view of ["overview", "run", "results", "reproducibility", "ai", "forecasting", "foundation", "eucys", "research", "evidence", "settings"]) {
+for (const view of ["overview", "run", "results", "reproducibility", "ai", "compute", "forecasting", "foundation", "eucys", "research", "evidence", "settings"]) {
   if (!html.includes(`data-view="${view}"`) || !html.includes(`data-view-panel="${view}"`)) {
     console.error(`Missing navigation or panel mapping for ${view}.`);
     process.exit(1);

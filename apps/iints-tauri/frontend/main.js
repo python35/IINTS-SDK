@@ -14,6 +14,9 @@ import {
   lookupEquation,
   resolveHypoState,
 } from "./digital-twin-data.js";
+import { createRemoteCompute } from "./remote-compute.js";
+
+let remoteComputeController = null;
 
 const tauriCore = window.__TAURI__?.core;
 const invoke = tauriCore?.invoke;
@@ -110,6 +113,11 @@ let workbenchSettings = { ...DEFAULT_SETTINGS };
 const $ = (id) => document.getElementById(id);
 
 const VIEW_METADATA = {
+  compute: {
+    eyebrow: "Remote compute",
+    title: "Remote Jetson",
+    description: "Connect to your registered worker, submit experiments, and import verified results."
+  },
   overview: {
     eyebrow: "Workspace",
     title: "Research workspace",
@@ -175,6 +183,8 @@ async function loadViewData(view) {
   loadedViews.add(view);
   if (view === "run") {
     await Promise.allSettled([loadWorkflows(), loadHistory()]);
+  } else if (view === "compute") {
+    await remoteComputeController.load();
   } else if (view === "ai") {
     await listAiModels();
   } else if (view === "forecasting") {
@@ -195,6 +205,7 @@ function setActiveView(view, focusHeading = true) {
   if (!metadata) return;
 
   const effectiveView = view;
+  remoteComputeController?.setVisible(view === "compute");
   document.querySelectorAll("[data-view-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.viewPanel !== effectiveView;
   });
@@ -4436,6 +4447,9 @@ for (const id of ["foundation-glucofm-train-source", "foundation-glucofm-train-o
 // ============================================================================
 let forecastingSnapshot = null;
 let forecastingSandboxResult = null;
+let forecastingStudyEpoch = 0;
+let forecastingSandboxEpoch = 0;
+let forecastingRequestedStudyDir = null;
 let activeForecastingChartTab = "accuracy";
 let activeForecastingTableTab = "summary";
 
@@ -4561,9 +4575,18 @@ function updateDefaultEdgeCommands(bundlePath) {
 
 async function loadForecastingWorkbench() {
   const studyDir = $("forecasting-study-dir").value.trim() || "results/neural_forecasting_v1";
+  const generation = ++forecastingStudyEpoch;
+  forecastingSandboxResult = null;
+  if (forecastingRequestedStudyDir !== studyDir) {
+    forecastingRequestedStudyDir = studyDir;
+    $("forecasting-edge-bundle").value = "";
+    setText("forecasting-edge-commands", "Load the selected study to inspect its edge exports.");
+    applyForecastingSnapshot(null);
+  }
   setText("forecasting-status", `Inspecting forecasting workspace '${studyDir}'...`);
   try {
     const payload = await call("forecasting_workbench_status", { studyDir });
+    if (generation !== forecastingStudyEpoch) return false;
     applyForecastingSnapshot(payload);
     if (payload.study_loaded) {
       const regCount = (payload.registry_entries || []).length;
@@ -4585,8 +4608,13 @@ async function loadForecastingWorkbench() {
         `No saved forecasting artifacts found in '${payload.study_dir}'. Validate a dataset or run Phase 2 / full multi-seed training above.`
       );
     }
+    return Boolean(payload.study_loaded);
   } catch (error) {
-    setText("forecasting-status", `Could not load forecasting workspace: ${errorMessage(error)}`);
+    if (generation === forecastingStudyEpoch) {
+      applyForecastingSnapshot(null);
+      setText("forecasting-status", `Could not load forecasting workspace: ${errorMessage(error)}`);
+    }
+    return false;
   }
 }
 
@@ -4712,6 +4740,8 @@ async function runForecastingStudyAction() {
 }
 
 async function evaluateForecastingSandboxWindow({ silentStatus = false } = {}) {
+  const generation = ++forecastingSandboxEpoch;
+  const studyGeneration = forecastingStudyEpoch;
   const raw = $("forecasting-window-values").value.trim();
   const values = raw
     .split(",")
@@ -4736,6 +4766,7 @@ async function evaluateForecastingSandboxWindow({ silentStatus = false } = {}) {
       severity,
       horizonMinutes
     });
+    if (generation !== forecastingSandboxEpoch || studyGeneration !== forecastingStudyEpoch) return;
     forecastingSandboxResult = res;
     if (activeForecastingChartTab === "sandbox") {
       renderForecastingChart("sandbox");
@@ -4753,6 +4784,7 @@ async function evaluateForecastingSandboxWindow({ silentStatus = false } = {}) {
       );
     }
   } catch (error) {
+    if (generation !== forecastingSandboxEpoch || studyGeneration !== forecastingStudyEpoch) return;
     if (!silentStatus) {
       setText("forecasting-status", `Window evaluation failed: ${errorMessage(error)}`);
     }
@@ -5726,6 +5758,18 @@ $("command-palette-input")?.addEventListener("keydown", (event) => {
       closeCommandPalette();
       chosen.run();
     }
+  }
+});
+remoteComputeController = createRemoteCompute({
+  call,
+  pickFolder: () => chooseLocalPath({inputId: "remote-output", buttonId: "remote-output-browse-btn",
+    statusId: "remote-download-status", title: "Choose local Jetson results folder", directory: true,
+    selectedLabel: "Local results folder selected"}),
+  openStudy: async (path) => {
+    $("forecasting-study-dir").value = path;
+    loadedViews.add("forecasting");
+    if (!await loadForecastingWorkbench()) throw new Error("Download verified, but this study could not be loaded in the forecasting view. Check the local Python engine and study files.");
+    setActiveView("forecasting");
   }
 });
 initializeNativeInteractionPolicy();

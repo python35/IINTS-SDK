@@ -466,9 +466,19 @@ class BergmanPatientModel:
         carb_intake: float = 0.0,
         delivered_glucagon_mg: float = 0.0,
         current_time: Optional[float] = None,
+        endogenous_plasma_insulin_units: float = 0.0,
         **kwargs,
     ) -> float:
-        """Advance the model by *time_step* minutes and return new glucose."""
+        """Advance the model by *time_step* minutes and return new glucose.
+
+        ``endogenous_plasma_insulin_units`` is insulin that appears directly in
+        the plasma over this interval rather than through the subcutaneous
+        depot - portal secretion by a transplanted islet graft, for example. It
+        is given in units per step, like ``delivered_insulin``, and is applied
+        as a constant rate inside the derivative, so the trajectory does not
+        depend on the step size. Writing into the plasma state from outside
+        would make it an impulse instead (defect G5).
+        """
         if kwargs:
             names = ", ".join(sorted(kwargs))
             raise TypeError(f"Unsupported Bergman update arguments: {names}")
@@ -480,12 +490,19 @@ class BergmanPatientModel:
             raise ValueError("carb_intake must be finite and non-negative")
         if not np.isfinite(delivered_glucagon_mg) or float(delivered_glucagon_mg) < 0.0:
             raise ValueError("delivered_glucagon_mg must be finite and non-negative")
+        if (not np.isfinite(endogenous_plasma_insulin_units)
+                or float(endogenous_plasma_insulin_units) < 0.0):
+            raise ValueError(
+                "endogenous_plasma_insulin_units must be finite and non-negative")
         if current_time is not None and not np.isfinite(current_time):
             raise ValueError("current_time must be finite when provided")
         previous_state = copy.deepcopy(self.get_state())
         true_carbs = carb_intake * self.meal_mismatch_epsilon
         self.last_delivered_insulin_units = max(0.0, float(delivered_insulin))
         self.last_delivered_glucagon_mg = max(0.0, float(delivered_glucagon_mg))
+        # mU/min for the duration of this interval; read inside _ode.
+        self._endogenous_plasma_mu_per_min = (
+            float(endogenous_plasma_insulin_units) * 1000.0 / float(time_step))
 
         # --- Track IOB (same bookkeeping as CustomPatientModel) ---
         if delivered_insulin > 0.001:
@@ -980,7 +997,8 @@ class BergmanPatientModel:
 
         # --- dI/dt ---
         # Any PV/Hepatic implanted islet cells release directly into plasma
-        dIdt = -p.n * I + (secretion_plasma + Ra_I) / Vi_abs
+        endogenous_plasma = getattr(self, "_endogenous_plasma_mu_per_min", 0.0)
+        dIdt = -p.n * I + (secretion_plasma + Ra_I + endogenous_plasma) / Vi_abs
         
         # --- dM_graft/dt ---
         dM_graft_dt = -p.immune_rejection_rate * M_graft

@@ -40,6 +40,11 @@ from iints.sdk2.reproducibility import ExperimentStore
 __all__ = ["create_studio_app", "app"]
 
 
+class StudioRemoteSubmitRequest(BaseModel):
+    target: Optional[str] = None
+    experiment_yaml: str
+
+
 class ProposePlanRequest(BaseModel):
     template_id: str = "study_001_cgm_dropout"
     plan_id: Optional[str] = None
@@ -405,6 +410,69 @@ def create_studio_app(workspace_dir: Path | str = "results/research_studio") -> 
     updCfg();
   </script>
 </body></html>"""
+
+    # Shared `iints.compute` job-management backend (no duplicated execution logic)
+    @studio.get("/api/compute/nodes")
+    def api_compute_nodes() -> Dict[str, Any]:
+        from iints.compute import load_node_registry
+
+        reg = load_node_registry()
+        return {
+            "default_node": reg.default_node,
+            "nodes": {k: v.model_dump(mode="json") for k, v in reg.nodes.items()},
+        }
+
+    @studio.get("/api/compute/nodes/{node_id}/doctor")
+    def api_compute_doctor(node_id: str) -> Dict[str, Any]:
+        from iints.compute import ComputeClientError, resolve_compute_client
+
+        try:
+            return resolve_compute_client(node_id).doctor()
+        except ComputeClientError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @studio.post("/api/compute/submit")
+    def api_compute_submit(req: StudioRemoteSubmitRequest) -> Dict[str, Any]:
+        from iints.compute import ComputeClientError, ComputeSecurityError, resolve_compute_client
+
+        try:
+            rec = resolve_compute_client(req.target).submit(req.experiment_yaml)
+            return rec.model_dump(mode="json")
+        except ComputeSecurityError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ComputeClientError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @studio.get("/api/compute/jobs")
+    def api_compute_jobs(target: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+        from iints.compute import ComputeClientError, resolve_compute_client
+
+        try:
+            client = resolve_compute_client(target)
+            return {
+                "node_id": client.node.node_id,
+                "jobs": [j.model_dump(mode="json") for j in client.list_jobs(limit=limit)],
+            }
+        except ComputeClientError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @studio.get("/api/compute/jobs/{job_id}")
+    def api_compute_job_status(job_id: str, target: Optional[str] = None) -> Dict[str, Any]:
+        from iints.compute import ComputeClientError, resolve_compute_client
+
+        try:
+            return resolve_compute_client(target).status(job_id).model_dump(mode="json")
+        except ComputeClientError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @studio.post("/api/compute/jobs/{job_id}/cancel")
+    def api_compute_job_cancel(job_id: str, target: Optional[str] = None) -> Dict[str, Any]:
+        from iints.compute import ComputeClientError, resolve_compute_client
+
+        try:
+            return resolve_compute_client(target).cancel(job_id).model_dump(mode="json")
+        except ComputeClientError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     return studio
 
