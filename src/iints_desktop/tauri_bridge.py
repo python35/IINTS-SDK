@@ -1525,8 +1525,8 @@ def _forecasting_predict_window(args: argparse.Namespace) -> int:
                             "horizon_minutes": entry.prediction_horizon_minutes,
                             "clean_predicted_mgdl": round(float(rec_clean.predicted_glucose_mgdl), 2),
                             "perturbed_predicted_mgdl": round(float(rec_pert.predicted_glucose_mgdl), 2),
-                            "lower_90_mgdl": rec_pert.lower_90_mgdl,
-                            "upper_90_mgdl": rec_pert.upper_90_mgdl,
+                            "lower_90_mgdl": getattr(rec_pert, "lower_90_mgdl", None),
+                            "upper_90_mgdl": getattr(rec_pert, "upper_90_mgdl", None),
                             "delta_mgdl": round(
                                 float(rec_pert.predicted_glucose_mgdl - rec_clean.predicted_glucose_mgdl),
                                 2,
