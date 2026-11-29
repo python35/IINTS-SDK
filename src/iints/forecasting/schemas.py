@@ -142,7 +142,7 @@ class ModelRegistryEntry(BaseModel):
     dataset_sha256: str
     input_length: int
     elapsed_input_span_minutes: float
-    features: List[str] = Field(default_factory=lambda: [cast(Literal["glucose"], "glucose")])
+    features: List[str] = Field(default_factory=lambda: ["glucose"])
     prediction_horizon_minutes: int = 30
     created_utc: str
     training_config: Dict[str, Any]

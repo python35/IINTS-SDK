@@ -34,7 +34,7 @@ class StressEvent:
     """Represents a discrete event that can occur during a simulation for stress testing."""
     def __init__(
         self,
-        start_time: int,
+        start_time: float,
         event_type: str,
         value: Any = None,
         reported_value: Any = None,
