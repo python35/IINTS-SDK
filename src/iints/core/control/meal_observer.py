@@ -90,7 +90,7 @@ class MealObserver:
         self.sensor_variance = sensor_sd ** 2
         self.Q = np.diag([1e-4, 1e-5, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7,
                           (meal_noise_g_per_sqrt_min / 60) ** 2, 1e-8])
-        self.x = np.zeros(10)
+        self.x: np.ndarray = np.zeros(10)
         self.P = np.diag([sensor_sd ** 2 / model.C[0] ** 2] + [.01] * 7 + [1e-4] * 2)
         # Sensor states use mg/dL; the first ten states retain the plant units.
         n = 10 + int(sensor_tau_minutes > 0) + int(noise_ar1_phi > 0)
@@ -117,7 +117,7 @@ class MealObserver:
             self.continuous_A[i, i] = np.log(noise_ar1_phi) / 5.0
             self.measurement_C[i] = 1
             initial_covariance[i, i] = self.sensor_variance
-        self.x: np.ndarray = np.zeros(n)
+        self.x = np.zeros(n)
         self.P = initial_covariance
         self.Q = np.pad(self.Q, ((0, n - 10), (0, n - 10)))
         # With a colored-noise state, all configured noise variance belongs to
