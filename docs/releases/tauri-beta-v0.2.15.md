@@ -17,6 +17,7 @@ Companion desktop app for SDK **1.5.38**. Update the application and the Python 
 - Independent content scrolling, a full-height sidebar and a compact bottom status bar.
 - Failed or changed result/study imports clear stale metrics, certificates, sandbox predictions and edge-bundle paths. Late replies from earlier studies are ignored.
 - Correct interval duration, explicit seed-zero handling and actual runtime availability reporting.
+- Updated Rust dependencies to address the security advisories detected by the release audit; the audit remains enabled.
 
 ## Downloads
 
