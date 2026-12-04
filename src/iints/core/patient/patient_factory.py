@@ -1,11 +1,28 @@
+import importlib.util
+from pathlib import Path
+import sys
+import types
 import numpy as np
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 from .models import CustomPatientModel
 
 _BERGMAN_ONLY_RESEARCH_PARAMETERS = (
     "stem_cell_engraftment_percent",
     "stem_cell_subq_fraction",
     "immune_rejection_rate",
+)
+
+_SIMGLUCOSE_IGNORED_PATIENT_CONFIG_DEFAULTS = (
+    "glucose_decay_rate",
+    "basal_glucose_target",
+    "glucose_absorption_rate",
+    "insulin_peak_time",
+    "meal_mismatch_epsilon",
+    "dawn_phenomenon_strength",
+    "dawn_insulin_resistance_fraction",
+    "dawn_start_hour",
+    "dawn_end_hour",
+    "max_glucose_rate_mgdl_per_min",
 )
 
 
@@ -32,6 +49,98 @@ def _without_bergman_only_parameters(
         normalized.pop(name, None)
     return normalized
 
+
+def _normalize_simglucose_factory_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip non-simglucose PatientConfig defaults when creating via PatientFactory."""
+    normalized = _without_bergman_only_parameters(kwargs, patient_type="simglucose")
+    for name in _SIMGLUCOSE_IGNORED_PATIENT_CONFIG_DEFAULTS:
+        normalized.pop(name, None)
+    return normalized
+
+
+def _load_simglucose_patient_classes() -> Tuple[Any, Any, Optional[Path]]:
+    """Load `simglucose` `Action` and `T1DPatient` cleanly on Python 3.10–3.14+.
+
+    Upstream `simglucose` (`<=0.2.11`) imports deprecated `gym.envs.registration` in
+    `simglucose/__init__.py` and `pkg_resources` in `simglucose/patient/t1dpatient.py`.
+    When `simglucose` is installed without legacy `gym` or `pkg_resources`, we load
+    `simglucose.patient.t1dpatient` directly from its package directory without
+    modifying site-packages.
+    """
+    spec = importlib.util.find_spec("simglucose")
+    if spec is None or not spec.submodule_search_locations:
+        return None, None, None
+    sg_root = Path(list(spec.submodule_search_locations)[0]).resolve()
+    try:
+        from simglucose.patient.t1dpatient import Action as _Action
+        from simglucose.patient.t1dpatient import T1DPatient as _T1DPatient
+        return _Action, _T1DPatient, sg_root
+    except ImportError:
+        pass
+
+    t1d_file = sg_root / "patient" / "t1dpatient.py"
+    base_file = sg_root / "patient" / "base.py"
+    if not t1d_file.is_file() or not base_file.is_file():
+        return None, None, None
+
+    injected_keys: list[str] = []
+    try:
+        if "pkg_resources" not in sys.modules:
+            try:
+                import pkg_resources  # type: ignore  # noqa: F401
+            except ImportError:
+                shim = types.ModuleType("pkg_resources")
+
+                def _resource_filename(pkg_name: str, rel_path: str) -> str:
+                    if pkg_name == "simglucose":
+                        return str(sg_root / rel_path)
+                    pkg_spec = importlib.util.find_spec(pkg_name)
+                    if pkg_spec and pkg_spec.submodule_search_locations:
+                        return str(Path(list(pkg_spec.submodule_search_locations)[0]) / rel_path)
+                    raise FileNotFoundError(f"Cannot resolve resource {rel_path} for {pkg_name}")
+
+                shim.resource_filename = _resource_filename  # type: ignore[attr-defined]
+                sys.modules["pkg_resources"] = shim
+                injected_keys.append("pkg_resources")
+
+        if "simglucose" not in sys.modules:
+            sg_pkg = types.ModuleType("simglucose")
+            sg_pkg.__path__ = [str(sg_root)]  # type: ignore[attr-defined]
+            sg_pkg.__file__ = str(sg_root / "__init__.py")
+            sys.modules["simglucose"] = sg_pkg
+
+        if "simglucose.patient" not in sys.modules:
+            pt_pkg = types.ModuleType("simglucose.patient")
+            pt_pkg.__path__ = [str(sg_root / "patient")]  # type: ignore[attr-defined]
+            pt_pkg.__file__ = str(sg_root / "patient" / "__init__.py")
+            sys.modules["simglucose.patient"] = pt_pkg
+
+        if "simglucose.patient.base" not in sys.modules:
+            b_spec = importlib.util.spec_from_file_location("simglucose.patient.base", base_file)
+            if b_spec is None or b_spec.loader is None:
+                return None, None, None
+            b_mod = importlib.util.module_from_spec(b_spec)
+            sys.modules["simglucose.patient.base"] = b_mod
+            b_spec.loader.exec_module(b_mod)
+
+        if "simglucose.patient.t1dpatient" not in sys.modules:
+            t_spec = importlib.util.spec_from_file_location("simglucose.patient.t1dpatient", t1d_file)
+            if t_spec is None or t_spec.loader is None:
+                return None, None, None
+            t_mod = importlib.util.module_from_spec(t_spec)
+            sys.modules["simglucose.patient.t1dpatient"] = t_mod
+            t_spec.loader.exec_module(t_mod)
+        else:
+            t_mod = sys.modules["simglucose.patient.t1dpatient"]
+
+        return getattr(t_mod, "Action", None), getattr(t_mod, "T1DPatient", None), sg_root
+    except Exception:
+        return None, None, None
+    finally:
+        for k in injected_keys:
+            sys.modules.pop(k, None)
+
+
 try:
     from .bergman_model import BergmanPatientModel
     BERGMAN_AVAILABLE = True
@@ -54,14 +163,8 @@ except Exception:
     AdvancedMetabolicModel = None  # type: ignore[assignment,misc]
     ADVANCED_METABOLIC_AVAILABLE = False
 
-try:
-    from simglucose.patient.t1dpatient import Action as PatientAction
-    from simglucose.patient.t1dpatient import T1DPatient
-    SIMGLUCOSE_AVAILABLE = True
-except ImportError:
-    PatientAction = None  # type: ignore[assignment,misc]
-    T1DPatient = None  # type: ignore[assignment,misc]
-    SIMGLUCOSE_AVAILABLE = False
+PatientAction, T1DPatient, SIMGLUCOSE_PACKAGE_ROOT = _load_simglucose_patient_classes()
+SIMGLUCOSE_AVAILABLE = bool(PatientAction is not None and T1DPatient is not None)
 
 class PatientFactory:
     """Factory for creating different types of patient models."""
@@ -82,9 +185,7 @@ class PatientFactory:
             if BERGMAN_AVAILABLE and BergmanPatientModel is not None:
                 return BergmanPatientModel(initial_glucose=initial_glucose, **kwargs)
             if SIMGLUCOSE_AVAILABLE:
-                simglucose_kwargs = _without_bergman_only_parameters(
-                    kwargs, patient_type='simglucose'
-                )
+                simglucose_kwargs = _normalize_simglucose_factory_kwargs(kwargs)
                 patient_name = patient_id or PatientFactory.SIMGLUCOSE_PATIENTS[0]
                 return SimglucosePatientWrapper(
                     patient_name, initial_glucose, **simglucose_kwargs
@@ -114,11 +215,10 @@ class PatientFactory:
             if not SIMGLUCOSE_AVAILABLE:
                 raise ImportError("simglucose patient requested but simglucose is unavailable")
 
-            simglucose_kwargs = _without_bergman_only_parameters(
-                kwargs, patient_type='simglucose'
-            )
-            
-            patient_name = patient_id or PatientFactory.SIMGLUCOSE_PATIENTS[0]
+            simglucose_kwargs = _normalize_simglucose_factory_kwargs(kwargs)
+            patient_name = patient_id or simglucose_kwargs.pop("patient_name", None) or PatientFactory.SIMGLUCOSE_PATIENTS[0]
+            if simglucose_kwargs.pop("use_uva_padova_quest_profile", False):
+                return SimglucosePatientWrapper.from_uva_padova_profile(str(patient_name))
             return SimglucosePatientWrapper(
                 patient_name, initial_glucose, **simglucose_kwargs
             )
@@ -192,6 +292,11 @@ class SimglucosePatientWrapper:
         factory = getattr(T1DPatient, "withName", None) or getattr(T1DPatient, "make", None)
         if factory is None:
             raise RuntimeError("Unsupported simglucose version: no patient-name factory found")
+        if patient_name not in PatientFactory.SIMGLUCOSE_PATIENTS:
+            raise ValueError(
+                f"Unknown simglucose patient_name '{patient_name}'. "
+                f"Expected one of {PatientFactory.SIMGLUCOSE_PATIENTS[0]}..{PatientFactory.SIMGLUCOSE_PATIENTS[-1]}."
+            )
         self.patient = factory(patient_name)
         self.patient_name = patient_name
         self.requested_initial_glucose = float(initial_glucose)
@@ -201,7 +306,70 @@ class SimglucosePatientWrapper:
         self.insulin_action_duration = float(insulin_action_duration)
         self.carb_absorption_duration_minutes = float(carb_absorption_duration_minutes)
         self.reset()
-    
+
+    _UVA_PADOVA_PROFILE_CACHE: Dict[str, Dict[str, Any]] = {}
+
+    @classmethod
+    def uva_padova_profile(cls, patient_name: str = "adult#001") -> Dict[str, Any]:
+        """Return published Quest.csv + steady-state Dalla Man parameters for a simglucose patient."""
+        if not SIMGLUCOSE_AVAILABLE or SIMGLUCOSE_PACKAGE_ROOT is None:
+            raise ImportError("Simglucose not available")
+        if patient_name not in PatientFactory.SIMGLUCOSE_PATIENTS:
+            raise ValueError(f"Unknown simglucose patient_name '{patient_name}'")
+        if not cls._UVA_PADOVA_PROFILE_CACHE:
+            import pandas as pd
+
+            quest_df = pd.read_csv(SIMGLUCOSE_PACKAGE_ROOT / "params" / "Quest.csv")
+            vp_df = pd.read_csv(SIMGLUCOSE_PACKAGE_ROOT / "params" / "vpatient_params.csv")
+            for pname in PatientFactory.SIMGLUCOSE_PATIENTS:
+                q_row = quest_df.loc[quest_df["Name"] == pname].iloc[0]
+                v_row = vp_df.loc[vp_df["Name"] == pname].iloc[0]
+                bw_kg = float(v_row["BW"])
+                u2ss = float(v_row["u2ss"])
+                basal_u_hr = float(u2ss * bw_kg / 100.0)
+                tdi_u = float(q_row["TDI"])
+                cls._UVA_PADOVA_PROFILE_CACHE[pname] = {
+                    "patient_name": pname,
+                    "age_group": pname.split("#")[0],
+                    "age_years": float(q_row["Age"]),
+                    "body_weight_kg": bw_kg,
+                    "fasting_glucose_mgdl": float(v_row["Gb"]),
+                    "basal_rate_u_per_hr": basal_u_hr,
+                    "tdi_units_per_day": tdi_u,
+                    "quest_cr_g_per_u": float(q_row["CR"]),
+                    "quest_cf_mgdl_per_u": float(q_row["CF"]),
+                    "isf_1800_mgdl_per_u": float(1800.0 / max(5.0, tdi_u)),
+                }
+        return dict(cls._UVA_PADOVA_PROFILE_CACHE[patient_name])
+
+    @classmethod
+    def from_uva_padova_profile(
+        cls,
+        patient_name: str = "adult#001",
+        *,
+        isf_mode: str = "quest_cf",
+        insulin_action_duration: float = 300.0,
+        carb_absorption_duration_minutes: float = 240.0,
+    ) -> "SimglucosePatientWrapper":
+        """Instantiate a `SimglucosePatientWrapper` with native steady-state basal & Quest ratios."""
+        prof = cls.uva_padova_profile(patient_name)
+        isf = (
+            float(prof["isf_1800_mgdl_per_u"])
+            if isf_mode == "1800_rule"
+            else float(prof["quest_cf_mgdl_per_u"])
+        )
+        inst = cls(
+            patient_name=patient_name,
+            initial_glucose=float(prof["fasting_glucose_mgdl"]),
+            basal_insulin_rate=float(prof["basal_rate_u_per_hr"]),
+            insulin_sensitivity=isf,
+            carb_factor=float(prof["quest_cr_g_per_u"]),
+            insulin_action_duration=insulin_action_duration,
+            carb_absorption_duration_minutes=carb_absorption_duration_minutes,
+        )
+        inst._uva_padova_profile = prof
+        return inst
+
     def reset(self):
         """Reset the simglucose environment."""
         self.patient.reset()
@@ -211,7 +379,12 @@ class SimglucosePatientWrapper:
         self._insulin_on_board = 0.0
         self._carbs_on_board = 0.0
         self._last_unsupported_event: Optional[Dict[str, Any]] = None
-    
+
+    @property
+    def current_glucose(self) -> float:
+        """Current subcutaneous glucose in mg/dL."""
+        return float(self.patient.observation.Gsub)
+
     def get_current_glucose(self):
         """Get current glucose in mg/dL."""
         return float(self.patient.observation.Gsub)
@@ -333,10 +506,22 @@ class SimglucosePatientWrapper:
         dia_minutes: Optional[float] = None,
     ) -> None:
         if isf is not None:
-            self.insulin_sensitivity = float(isf)
+            f_isf = float(isf)
+            if not np.isfinite(f_isf) or f_isf <= 0.0:
+                raise ValueError(f"isf must be finite and > 0, got {isf}")
+            self.insulin_sensitivity = f_isf
         if icr is not None:
-            self.carb_factor = float(icr)
+            f_icr = float(icr)
+            if not np.isfinite(f_icr) or f_icr <= 0.0:
+                raise ValueError(f"icr must be finite and > 0, got {icr}")
+            self.carb_factor = f_icr
         if basal_rate is not None:
-            self.basal_insulin_rate = float(basal_rate)
+            f_bas = float(basal_rate)
+            if not np.isfinite(f_bas) or f_bas < 0.0:
+                raise ValueError(f"basal_rate must be finite and >= 0, got {basal_rate}")
+            self.basal_insulin_rate = f_bas
         if dia_minutes is not None:
-            self.insulin_action_duration = float(dia_minutes)
+            f_dia = float(dia_minutes)
+            if not np.isfinite(f_dia) or f_dia < 60.0:
+                raise ValueError(f"dia_minutes must be finite and >= 60, got {dia_minutes}")
+            self.insulin_action_duration = f_dia

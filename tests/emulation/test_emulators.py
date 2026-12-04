@@ -137,3 +137,55 @@ def test_tandem_controliq_max_delivery_respected():
     
     expected_max_per_interval = emulator.behavior.max_delivery * (emulator.behavior.time_step_minutes / 60.0)
     assert decision.insulin_delivered <= expected_max_per_interval + 1e-6 # Allow for float precision
+
+
+def test_legacy_emulators_predict_insulin_step0_and_bolus_accounting():
+    from iints.api.base_algorithm import AlgorithmInput
+    from iints.emulation.omnipod_5 import Omnipod5Emulator
+
+    for cls in (TandemControlIQEmulator, Medtronic780GEmulator, Omnipod5Emulator):
+        emu = cls()
+        out0 = emu.predict_insulin(
+            AlgorithmInput(current_glucose=120.0, time_step=5.0, current_time=0.0, basal_rate_u_per_hr=0.8)
+        )
+        assert out0["total_insulin_delivered"] >= 0.0
+        assert out0["basal_insulin"] + out0["bolus_insulin"] == pytest.approx(out0["total_insulin_delivered"])
+
+        out_meal = emu.predict_insulin(
+            AlgorithmInput(
+                current_glucose=130.0,
+                carb_intake=50.0,
+                time_step=5.0,
+                current_time=5.0,
+                basal_rate_u_per_hr=0.8,
+            )
+        )
+        assert out_meal["meal_bolus"] > 0.0
+        assert out_meal["basal_insulin"] <= 0.8 * 5.0 / 60.0 + 1e-9
+        assert out_meal["basal_insulin"] + out_meal["bolus_insulin"] == pytest.approx(
+            out_meal["total_insulin_delivered"]
+        )
+
+
+def test_tandem_controliq_pisa_rebound_phgs_prevented_by_external_v2_prediction():
+    from iints.api.base_algorithm import AlgorithmInput
+
+    # 1. Without external physics-gated forecast: PISA release 76 -> 118 mg/dL in 5m (+8.4 mg/dL/min)
+    # extrapolates to 118 + 8.4 * 60 = 622 mg/dL > 180 -> spurious PHGS 1.5x overdose!
+    raw_emu = TandemControlIQEmulator()
+    raw_emu.predict_insulin(AlgorithmInput(current_glucose=76.0, time_step=5.0, current_time=0.0))
+    out_raw = raw_emu.predict_insulin(AlgorithmInput(current_glucose=118.0, time_step=5.0, current_time=5.0))
+    raw_reasons = " ".join(m.reason for m in raw_emu.get_why_log())
+    assert "PHGS activated" in raw_reasons
+
+    # 2. With external physics-gated +30m forecast (119.0 mg/dL): spurious PHGS is blocked and dose drops sharply
+    v2_emu = TandemControlIQEmulator()
+    v2_emu.predict_insulin(
+        AlgorithmInput(current_glucose=76.0, predicted_glucose_30min=115.0, time_step=5.0, current_time=0.0)
+    )
+    out_v2 = v2_emu.predict_insulin(
+        AlgorithmInput(current_glucose=118.0, predicted_glucose_30min=119.0, time_step=5.0, current_time=5.0)
+    )
+    v2_reasons = " ".join(m.reason for m in v2_emu.get_why_log())
+    assert "PHGS activated" not in v2_reasons
+    assert out_v2["total_insulin_delivered"] < 0.5 * out_raw["total_insulin_delivered"]

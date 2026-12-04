@@ -41,6 +41,7 @@ except Exception:  # pragma: no cover - fallback if torch/device manager import 
 from .core.safety import SafetyConfig, SafetySupervisor
 from .core.devices.models import SENSOR_PROFILES, SensorModel, PumpModel, create_sensor_model
 from .core.algorithms.standard_pump_algo import StandardPumpAlgorithm
+from .core.algorithms.whitebox_aid_pump import WhiteBoxAIDPumpAlgorithm
 from .core.algorithms.mock_algorithms import (
     ConstantDoseAlgorithm,
     RandomDoseAlgorithm,
@@ -265,6 +266,7 @@ __all__ = [
     "SENSOR_PROFILES",
     "create_sensor_model",
     "StandardPumpAlgorithm",
+    "WhiteBoxAIDPumpAlgorithm",
     "ConstantDoseAlgorithm",
     "RandomDoseAlgorithm",
     "RunawayAIAlgorithm",

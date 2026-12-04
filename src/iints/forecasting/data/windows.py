@@ -33,6 +33,8 @@ __all__ = [
     "SplitWindows",
     "PartitionedWindowDataset",
     "build_partitioned_windows",
+    "split_validation_for_calibration",
+    "intersect_common_origin_splits",
 ]
 
 
@@ -106,6 +108,28 @@ def _extract_stream_windows(
     g = ordered["glucose_mgdl"].to_numpy(dtype=float)
     row_valid = ordered["is_valid"].to_numpy(dtype=bool)
     t_min = (ts - ts[0]) / np.timedelta64(1, "m")
+
+    # Support coarser sampling-cadence research (e.g. 10 min or 15 min vs native 5 min CGM)
+    # without bridging across missing/invalid readings in the underlying raw stream.
+    if len(t_min) > 2:
+        native_dt = float(np.median(np.diff(t_min)))
+        stride = int(round(spec.sample_interval_minutes / max(0.5, native_dt)))
+        if stride >= 2 and abs(stride * native_dt - spec.sample_interval_minutes) <= 1.0:
+            raw_step_ok = np.diff(t_min) <= (native_dt + 1.5)
+            # Mark a decimated sample invalid if ANY underlying raw step or row inside its stride had a gap/fault
+            keep_idx = np.arange(0, len(g), stride)
+            sub_valid = row_valid[keep_idx].copy()
+            for pos in range(1, len(keep_idx)):
+                prev_raw = keep_idx[pos - 1]
+                cur_raw = keep_idx[pos]
+                if not np.all(row_valid[prev_raw : cur_raw + 1]) or not np.all(raw_step_ok[prev_raw:cur_raw]):
+                    sub_valid[pos] = False
+            ts = ts[keep_idx]
+            g = g[keep_idx]
+            row_valid = sub_valid
+            t_min = t_min[keep_idx]
+            if len(g) <= L:
+                return _empty_split(L)
 
     min_step = spec.sample_interval_minutes - spec.step_tolerance_minutes
     max_step = spec.sample_interval_minutes + spec.step_tolerance_minutes
@@ -255,3 +279,110 @@ def build_partitioned_windows(
         test=_concat_splits(test_parts, L),
         embargo_purged_count=purged_total,
     )
+
+
+def split_validation_for_calibration(
+    val_split: SplitWindows,
+    *,
+    calibration_fraction: float = 0.50,
+) -> tuple[SplitWindows, SplitWindows, int]:
+    """Chronologically partition `val_split` per subject into disjoint `val_tune` and `val_cal` with embargo.
+
+    Prevents hyperparameter / early-stopping / seed-selection optimism from biasing split-conformal
+    prediction interval (`PI`) quantiles, and places `val_cal` chronologically closest to `test` to
+    minimize non-stationary distribution shift.
+    """
+    L = int(val_split.X.shape[1]) if val_split.X.ndim == 2 else 12
+    if len(val_split) < 8:
+        return val_split, val_split, 0
+
+    tune_parts: List[SplitWindows] = []
+    cal_parts: List[SplitWindows] = []
+    purged = 0
+
+    for subj in sorted(set(val_split.subject_ids.tolist())):
+        mask = val_split.subject_ids == subj
+        sub = _slice_split(val_split, mask)
+        n_s = len(sub)
+        if n_s < 6:
+            tune_parts.append(sub)
+            cal_parts.append(sub)
+            continue
+        order = np.argsort(sub.origin_ts, kind="mergesort")
+        sub = SplitWindows(
+            X=sub.X[order],
+            y=sub.y[order],
+            subject_ids=sub.subject_ids[order],
+            window_start_ts=sub.window_start_ts[order],
+            origin_ts=sub.origin_ts[order],
+            target_ts=sub.target_ts[order],
+        )
+        cut = max(2, int(np.floor(n_s * (1.0 - float(calibration_fraction)))))
+        cutoff_target = sub.target_ts[min(cut - 1, n_s - 2)]
+        is_tune = sub.target_ts <= cutoff_target
+        max_tune_target = sub.target_ts[is_tune].max()
+        is_cal = sub.window_start_ts > max_tune_target
+        if not np.any(is_cal):
+            # Fallback if subject's val segment is shorter than lookback+horizon embargo span
+            is_cal = ~is_tune
+        else:
+            purged += int(np.sum(~is_tune & ~is_cal))
+        if np.any(is_tune):
+            tune_parts.append(_slice_split(sub, is_tune))
+        if np.any(is_cal):
+            cal_parts.append(_slice_split(sub, is_cal))
+
+    tune_out = _concat_splits(tune_parts, L)
+    cal_out = _concat_splits(cal_parts, L)
+    if len(cal_out) == 0:
+        return val_split, val_split, 0
+    return tune_out, cal_out, purged
+
+
+def intersect_common_origin_splits(
+    splits_by_key: Dict[Any, SplitWindows],
+) -> Dict[Any, SplitWindows]:
+    """Align multiple `SplitWindows` to their exact intersection of `(subject_id, origin_ts)` moments.
+
+    Eliminates post-gap window-availability selection bias when comparing short vs long historical
+    lookbacks (e.g. 30 vs 60 vs 120 min) or different sampling cadences (5 vs 10 vs 15 min).
+    """
+    if not splits_by_key:
+        return {}
+    if len(splits_by_key) == 1:
+        k, v = next(iter(splits_by_key.items()))
+        return {k: v}
+
+    key_maps: Dict[Any, Dict[tuple[str, int], int]] = {}
+    common_keys: set[tuple[str, int]] | None = None
+
+    for key, sw in splits_by_key.items():
+        if len(sw) == 0:
+            return {k: _empty_split(int(v.X.shape[1])) for k, v in splits_by_key.items()}
+        sec = sw.origin_ts.astype("datetime64[s]").astype(np.int64)
+        mapping: Dict[tuple[str, int], int] = {}
+        for idx in range(len(sw)):
+            pair = (str(sw.subject_ids[idx]), int(sec[idx]))
+            if pair not in mapping:
+                mapping[pair] = idx
+        key_maps[key] = mapping
+        cur_set = set(mapping.keys())
+        common_keys = cur_set if common_keys is None else (common_keys & cur_set)
+
+    ordered_common = sorted(common_keys or set())
+    if not ordered_common:
+        return {k: _empty_split(int(v.X.shape[1])) for k, v in splits_by_key.items()}
+
+    aligned: Dict[Any, SplitWindows] = {}
+    for key, sw in splits_by_key.items():
+        mp = key_maps[key]
+        idxs = np.asarray([mp[pair] for pair in ordered_common], dtype=int)
+        aligned[key] = SplitWindows(
+            X=sw.X[idxs],
+            y=sw.y[idxs],
+            subject_ids=sw.subject_ids[idxs],
+            window_start_ts=sw.window_start_ts[idxs],
+            origin_ts=sw.origin_ts[idxs],
+            target_ts=sw.target_ts[idxs],
+        )
+    return aligned

@@ -213,3 +213,79 @@ def cmd_registry_list(
             e.checkpoint_sha256[:16] + "...",
         )
     console.print(table)
+
+
+@app.command("v2-info")
+def cmd_v2_info() -> None:
+    """Inspect bundled Generation v2 INT8 forecaster weights, SHA-256 checksums, and SDK/CLI aliases."""
+    from iints.forecasting.models.bundled_mcu_v2_weights import (
+        FROZEN_CHECKPOINT_SHA256,
+        load_bundled_v2_physics_gated_forecaster,
+    )
+    from iints.forecasting.sdk_bridge import V2_PREDICTOR_ALIASES
+
+    _, gated, _ = load_bundled_v2_physics_gated_forecaster()
+    table = Table(title="IINTS Bundled Generation v2 INT8 Forecaster (clinical_use=False)")
+    table.add_column("Component", style="cyan")
+    table.add_column("Size / Spec", justify="right")
+    table.add_column("SHA-256 / Detail")
+    table.add_row(
+        "Micro-C12 Std INT8 (clean specialist)",
+        "1,964 B",
+        FROZEN_CHECKPOINT_SHA256["micro_c12_std_checkpoint"],
+    )
+    table.add_row(
+        "Nano-C8 Fault-KD INT8 (PISA/fault specialist)",
+        "1,216 B",
+        FROZEN_CHECKPOINT_SHA256["nano_c8_fault_kd_checkpoint"],
+    )
+    table.add_row(
+        "Causal TDD-adaptive exogenous scaler",
+        "16 B",
+        "EWMA 24h (rho in [1.0, 8.0], C1 tanh knee)",
+    )
+    table.add_row(
+        "Total flash + online MCU SRAM footprint",
+        f"{gated.int8_rom_bytes():,} B / 4,140 B",
+        "0 B heap (#![no_std] Rust + ANSI C99 parity < 0.002 mg/dL)",
+    )
+    table.add_row(
+        "CLI / run_simulation aliases",
+        f"{len(V2_PREDICTOR_ALIASES)} aliases",
+        "v2_online_int8, v2_pediatric_aware_int8, v2_physics_gated_int8, v2_risk_aware_int8",
+    )
+    console.print(table)
+
+
+@app.command("mcu-uart-benchmark")
+def cmd_mcu_uart_benchmark(
+    port: Optional[str] = typer.Option(None, "--port", help="Serial port (e.g. COM4 or /dev/ttyACM0)."),
+    baud: int = typer.Option(115200, "--baud", help="UART baud rate."),
+    cpu_mhz: Optional[float] = typer.Option(None, "--cpu-mhz", help="Fallback MCU clock MHz if omitted from frame."),
+    timeout_sec: float = typer.Option(8.0, "--timeout-sec", help="Serial read timeout in seconds."),
+    parse_log: Optional[Path] = typer.Option(None, "--parse-log", help="Parse captured UART log file offline."),
+    audit_rlibs: bool = typer.Option(True, "--audit-rlibs/--no-audit-rlibs", help="Include ELF32 .rlib section audit."),
+    mcu_crate_dir: Path = typer.Option(Path("deploy/mcu_nostd"), "--mcu-crate-dir"),
+    out_json: Optional[Path] = typer.Option(None, "--out-json"),
+) -> None:
+    """Capture physical STM32/nRF52/ESP32 UART cycle benchmarks or audit cross-compiled ELF32 footprints."""
+    from iints.forecasting.deployment.mcu_uart_collector import (
+        audit_compiled_mcu_targets,
+        collect_mcu_uart_benchmark,
+    )
+
+    rep = collect_mcu_uart_benchmark(
+        port=port,
+        baud=baud,
+        timeout_sec=timeout_sec,
+        cpu_mhz=cpu_mhz,
+        parse_log_path=parse_log,
+    )
+    if audit_rlibs and mcu_crate_dir.exists():
+        rep["compiled_elf32_targets"] = audit_compiled_mcu_targets(mcu_crate_dir)["targets"]
+    if out_json is not None:
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        import json
+
+        out_json.write_text(json.dumps(rep, indent=2), encoding="utf-8")
+    console.print_json(data=rep)

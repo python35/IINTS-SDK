@@ -27,6 +27,27 @@ from iints.research.statistics import (
     holm_bonferroni,
     paired_bootstrap_ci,
 )
+from iints.research.medgemma_bridge import (
+    DeviceIssueTriage,
+    GroundedEpisodeAudit,
+    LocalMedGemmaClient,
+    MealPhotoVisionEstimate,
+    StructuredMealEstimate,
+    verify_numerical_grounding,
+)
+from iints.research.alpha_evolve import (
+    CandidateSafetyError,
+    EvaluationCascade,
+    EvolvedProgram,
+    HybridEnsembleMutator,
+    IINTSEvolveRunner,
+    MAPElitesIslandDatabase,
+    OllamaEvolveMutator,
+    ParametricASTMutator,
+    VaultQuarantineError,
+    build_sensor_fault_gate_evolution_task,
+    enforce_vault_quarantine,
+)
 
 __all__ = [
     "PlanNotApprovedError",
@@ -49,4 +70,21 @@ __all__ = [
     "render_scientific_report_markdown",
     "plot_study_dashboard",
     "generate_verifiable_report_bundle",
+    "LocalMedGemmaClient",
+    "StructuredMealEstimate",
+    "MealPhotoVisionEstimate",
+    "DeviceIssueTriage",
+    "GroundedEpisodeAudit",
+    "verify_numerical_grounding",
+    "VaultQuarantineError",
+    "CandidateSafetyError",
+    "EvolvedProgram",
+    "EvaluationCascade",
+    "MAPElitesIslandDatabase",
+    "OllamaEvolveMutator",
+    "ParametricASTMutator",
+    "HybridEnsembleMutator",
+    "IINTSEvolveRunner",
+    "enforce_vault_quarantine",
+    "build_sensor_fault_gate_evolution_task",
 ]

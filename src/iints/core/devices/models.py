@@ -544,11 +544,14 @@ class PumpModel:
     def reset(self) -> None:
         self._rng.bit_generator.state = copy.deepcopy(self._initial_rng_state)
 
-    def deliver(self, requested_units: float, time_step_minutes: float) -> PumpDelivery:
+    def deliver(self, requested_units: float, time_step_minutes: float, *,
+                ceiling_units: Optional[float] = None) -> PumpDelivery:
         if not np.isfinite(requested_units):
             raise ValueError("requested_units must be finite")
         if not np.isfinite(time_step_minutes) or time_step_minutes <= 0.0:
             raise ValueError("time_step_minutes must be finite and positive")
+        if ceiling_units is not None and (not np.isfinite(ceiling_units) or ceiling_units < 0):
+            raise ValueError('ceiling_units must be finite and nonnegative')
 
         delivered = float(requested_units)
         status = "ok"
@@ -565,6 +568,8 @@ class PumpModel:
         # produce. The effective ceiling is therefore floored onto the step
         # grid. The hard cap is never exceeded; it can only become stricter.
         delivery_ceiling = self.max_units_per_step
+        if ceiling_units is not None:
+            delivery_ceiling = ceiling_units if delivery_ceiling is None else min(delivery_ceiling, ceiling_units)
         if delivery_ceiling is not None and self.quantization_units is not None:
             whole_steps = np.floor((delivery_ceiling + 1e-12) / self.quantization_units)
             delivery_ceiling = float(max(0.0, whole_steps) * self.quantization_units)
@@ -572,7 +577,8 @@ class PumpModel:
         if delivery_ceiling is not None and delivered > delivery_ceiling:
             delivered = delivery_ceiling
             status = "capped"
-            reason = f"max_units_per_step {self.max_units_per_step:.2f}"
+            reason = (f"max_units_per_step {self.max_units_per_step:.2f}" if ceiling_units is None
+                      else f"delivery_ceiling {delivery_ceiling:.6g}")
 
         if self.delivery_noise_std > 0.0:
             # Dose-domain uncertainty remains in units. It is not reinterpreted
@@ -614,7 +620,8 @@ class PumpModel:
             delivered = delivery_ceiling
             if status == "ok":
                 status = "capped"
-                reason = f"max_units_per_step {self.max_units_per_step:.2f}"
+                reason = (f"max_units_per_step {self.max_units_per_step:.2f}" if ceiling_units is None
+                          else f"delivery_ceiling {delivery_ceiling:.6g}")
 
         return PumpDelivery(delivered_units=delivered, status=status, reason=reason)
 

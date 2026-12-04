@@ -39,6 +39,7 @@ from iints.cli.compute_cli import compute_app, experiment_app
 from iints.cli.patient_cli import app as patient_app
 from iints.cli.research_cli import app as research_lab_app
 from iints.cli.forecasting_cli import app as forecasting_app
+from iints.cli.interop_cli import app as interop_app
 from iints.versioning import (
     ComponentVersionStatus,
     check_sdk_version,
@@ -319,6 +320,7 @@ jetson_app.add_typer(jetson_theory_stress_app, name="theory-stress")
 app.add_typer(safety_app, name="safety")
 app.add_typer(research_lab_app, name="lab")
 app.add_typer(forecasting_app, name="forecasting")
+app.add_typer(interop_app, name="interop")
 app.add_typer(compute_app, name="compute")
 app.add_typer(experiment_app, name="experiment")
 
@@ -881,8 +883,18 @@ def _parse_float_csv(values: str, label: str) -> List[float]:
 def _load_predictor_service_from_path(predictor_path: Optional[Path], console: Console) -> Optional[object]:
     if predictor_path is None:
         return None
+    from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec
+
+    v2_bridge = resolve_v2_predictor_spec(predictor_path)
+    if v2_bridge is not None:
+        return v2_bridge
     if not predictor_path.is_file():
-        console.print(f"[bold red]Predictor checkpoint not found: {predictor_path}[/bold red]")
+        console.print(
+            f"[bold red]Predictor checkpoint not found: {predictor_path}[/bold red]\n"
+            "[yellow]Tip:[/yellow] Built-in Generation v2 INT8 predictors can be selected without a checkpoint via "
+            "[cyan]--predictor v2_online_int8[/cyan], [cyan]--predictor v2_physics_gated_int8[/cyan], or "
+            "[cyan]--predictor v2_risk_aware_int8[/cyan]."
+        )
         raise typer.Exit(code=1)
     try:
         from iints.research.predictor import load_predictor_service
@@ -926,9 +938,13 @@ def _run_parallel_job(job: Dict[str, Any]) -> Dict[str, Any]:
     predictor = None
     predictor_path = job.get("predictor_path")
     if predictor_path:
-        from iints.research.predictor import load_predictor_service
+        from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec
 
-        predictor = load_predictor_service(Path(predictor_path))
+        predictor = resolve_v2_predictor_spec(predictor_path, step_minutes=float(job["time_step"]))
+        if predictor is None:
+            from iints.research.predictor import load_predictor_service
+
+            predictor = load_predictor_service(Path(predictor_path))
 
     outputs = iints.run_simulation(
         algorithm=algorithm_instance,
@@ -2747,12 +2763,19 @@ def _write_run_forecast_evaluation(
 
     from iints.research.evaluation import forecast_error_report
 
+    obs_raw = pd.to_numeric(df[observed_column], errors="coerce").to_numpy(dtype=float)
+    pred_raw = pd.to_numeric(df[predicted_column], errors="coerce").to_numpy(dtype=float)
+    valid_mask = np.isfinite(obs_raw) & np.isfinite(pred_raw)
+    if not np.any(valid_mask):
+        return None
     predicted_std = None
     if "predictor_uncertainty_std_mgdl" in df.columns:
-        predicted_std = pd.to_numeric(df["predictor_uncertainty_std_mgdl"], errors="coerce").to_numpy(dtype=float)
+        cand_std = pd.to_numeric(df["predictor_uncertainty_std_mgdl"], errors="coerce").to_numpy(dtype=float)[valid_mask]
+        if np.all(np.isfinite(cand_std)) and np.all(cand_std >= 0.0):
+            predicted_std = cand_std
     report = forecast_error_report(
-        df[observed_column].to_numpy(dtype=float),
-        df[predicted_column].to_numpy(dtype=float),
+        obs_raw[valid_mask],
+        pred_raw[valid_mask],
         predicted_std,
     )
 
@@ -4872,7 +4895,8 @@ def presets_run(
     output_dir: Annotated[Optional[Path], typer.Option(help="Directory to save outputs")] = None,
     compare_baselines: Annotated[bool, typer.Option(help="Run PID and standard pump baselines in the background")] = True,
     seed: Annotated[Optional[int], typer.Option(help="Random seed for deterministic runs")] = None,
-    patient_model_type: Annotated[str, typer.Option("--patient-model", help="Patient model: auto, bergman, custom, simglucose")] = "auto",
+    patient_model_type: Annotated[str, typer.Option("--patient-model", help="Patient model: auto, bergman, hovorka, custom, simglucose")] = "auto",
+    patient_id: Annotated[Optional[str], typer.Option("--patient-id", help="Optional simulator patient identifier (e.g. adult#001, adolescent#003, child#002 for simglucose)")] = None,
     sensor_profile: Annotated[
         Optional[str],
         typer.Option(help=f"Sensor artifact profile: {', '.join(sorted(SENSOR_PROFILES))}"),
@@ -4919,7 +4943,11 @@ def presets_run(
     try:
         patient_config_name = preset.get("patient_config", "default_patient")
         validated_patient_params = load_patient_config_by_name(patient_config_name).model_dump()
-        patient_model = iints.PatientFactory.create_patient(patient_type=patient_model_type, **validated_patient_params)
+        patient_model = iints.PatientFactory.create_patient(
+            patient_type=patient_model_type,
+            patient_id=patient_id,
+            **validated_patient_params,
+        )
     except ValidationError as e:
         console.print("[bold red]Patient config validation failed:[/bold red]")
         for line in format_validation_error(e):
@@ -5434,7 +5462,8 @@ def run(
     output_dir: Annotated[Optional[Path], typer.Option(help="Directory to save simulation results")] = None,
     compare_baselines: Annotated[bool, typer.Option(help="Run built-in baselines in the background for comparison")] = True,
     seed: Annotated[Optional[int], typer.Option(help="Random seed for deterministic runs")] = None,
-    patient_model_type: Annotated[str, typer.Option("--patient-model", help="Patient model: auto, bergman, custom, simglucose")] = "auto",
+    patient_model_type: Annotated[str, typer.Option("--patient-model", help="Patient model: auto, bergman, hovorka, custom, simglucose")] = "auto",
+    patient_id: Annotated[Optional[str], typer.Option("--patient-id", help="Optional simulator patient identifier (e.g. adult#001, adolescent#003, child#002 for simglucose)")] = None,
     sensor_profile: Annotated[
         Optional[str],
         typer.Option(help=f"Sensor artifact profile: {', '.join(sorted(SENSOR_PROFILES))}"),
@@ -5564,8 +5593,11 @@ def run(
 
     predictor = None
     if predictor_path is not None and not predictor_path.is_file():
-        console.print(f"[bold red]Predictor checkpoint not found: {predictor_path}[/bold red]")
-        raise typer.Exit(code=1)
+        from iints.forecasting.sdk_bridge import V2_PREDICTOR_ALIASES
+
+        if str(predictor_path).strip().lower() not in V2_PREDICTOR_ALIASES:
+            console.print(f"[bold red]Predictor checkpoint not found: {predictor_path}[/bold red]")
+            raise typer.Exit(code=1)
     if not dry_run:
         predictor = _load_predictor_service_from_path(predictor_path, console)
 
@@ -5700,7 +5732,16 @@ def run(
         progress.update(task, description="Building patient model")
 
         try:
-            patient_model = iints.PatientFactory.create_patient(patient_type=patient_model_type, **validated_patient_params)
+            if patient_model_type == "simglucose" and patient_id is not None and _uses_default("patient_config_name") and patient_config_path is None:
+                from iints.core.patient.patient_factory import SimglucosePatientWrapper
+
+                patient_model = SimglucosePatientWrapper.from_uva_padova_profile(patient_id)
+            else:
+                patient_model = iints.PatientFactory.create_patient(
+                    patient_type=patient_model_type,
+                    patient_id=patient_id,
+                    **validated_patient_params,
+                )
         except ValidationError as e:
             console.print("[bold red]Patient config validation failed during model creation:[/bold red]")
             for line in format_validation_error(e):

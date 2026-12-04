@@ -24,7 +24,12 @@ from iints.research.designer import ResearchPlan
 
 __all__ = [
     "holm_bonferroni",
+    "benjamini_hochberg_fdr",
     "paired_bootstrap_ci",
+    "bca_bootstrap_ci",
+    "exact_paired_permutation_p",
+    "hodges_lehmann_location",
+    "matched_rank_biserial",
     "analyze_research_results",
 ]
 
@@ -36,14 +41,35 @@ def holm_bonferroni(p_values: Sequence[float]) -> List[float]:
         return []
     indexed = sorted(enumerate(p_values), key=lambda x: (np.isnan(x[1]), x[1]))
     adjusted = [float("nan")] * m
+    n_valid = sum(1 for _, pv in indexed if not np.isnan(pv))
     running_max = 0.0
     for rank, (orig_idx, p_val) in enumerate(indexed):
         if np.isnan(p_val):
             adjusted[orig_idx] = float("nan")
             continue
-        scaled = min(1.0, float(p_val) * (m - rank))
+        scaled = min(1.0, float(p_val) * max(1, n_valid - rank))
         running_max = max(running_max, scaled)
         adjusted[orig_idx] = running_max
+    return adjusted
+
+
+def benjamini_hochberg_fdr(p_values: Sequence[float]) -> List[float]:
+    """Step-up Benjamini-Hochberg False Discovery Rate (FDR) q-values."""
+    m = len(p_values)
+    if m == 0:
+        return []
+    valid_pairs = [(idx, float(p)) for idx, p in enumerate(p_values) if not np.isnan(p)]
+    adjusted = [float("nan")] * m
+    n_valid = len(valid_pairs)
+    if n_valid == 0:
+        return adjusted
+    valid_pairs.sort(key=lambda item: item[1])
+    running_min = 1.0
+    for rev_rank in range(n_valid - 1, -1, -1):
+        orig_idx, p_val = valid_pairs[rev_rank]
+        q_val = min(1.0, p_val * n_valid / float(rev_rank + 1))
+        running_min = min(running_min, q_val)
+        adjusted[orig_idx] = running_min
     return adjusted
 
 
@@ -54,8 +80,9 @@ def paired_bootstrap_ci(
     n_boot: int = 2000,
     seed: int = 42,
 ) -> tuple[float, float]:
-    """Non-parametric patient-level bootstrap CI for the mean."""
-    clean = values[np.isfinite(values)]
+    """Non-parametric patient-level percentile bootstrap CI for the mean."""
+    clean = np.asarray(values, dtype=float)
+    clean = clean[np.isfinite(clean)]
     if clean.size == 0:
         return float("nan"), float("nan")
     if clean.size == 1:
@@ -65,6 +92,130 @@ def paired_bootstrap_ci(
     means = np.mean(clean[idx], axis=1)
     alpha = 0.5 * (1.0 - confidence)
     return float(np.quantile(means, alpha)), float(np.quantile(means, 1.0 - alpha))
+
+
+def bca_bootstrap_ci(
+    values: np.ndarray,
+    *,
+    confidence: float = 0.95,
+    n_boot: int = 4000,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """Efron's Bias-Corrected and Accelerated (BCa) second-order bootstrap CI.
+
+    Achieves :math:`O(n^{-1})` coverage accuracy on skewed small-sample cohorts
+    (such as :math:`N = 12` T1D participants) via jackknife acceleration
+    :math:`\\hat{a}` and median-bias correction :math:`\\hat{z}_0`. Falls back
+    cleanly to percentile quantiles when all observations are identical.
+    """
+    clean = np.asarray(values, dtype=float)
+    clean = clean[np.isfinite(clean)]
+    n = int(clean.size)
+    if n == 0:
+        return float("nan"), float("nan")
+    if n == 1 or float(np.ptp(clean)) <= 1e-14:
+        return float(clean[0]), float(clean[0])
+
+    theta_hat = float(np.mean(clean))
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(int(n_boot), n))
+    boot_means = np.mean(clean[idx], axis=1)
+
+    # Bias-correction factor z0 (clamped strictly inside (0, 1) to avoid +/-inf)
+    prop_less = float(np.mean(boot_means < theta_hat))
+    prop_clamped = float(np.clip(prop_less, 0.5 / n_boot, 1.0 - 0.5 / n_boot))
+    z0 = float(stats.norm.ppf(prop_clamped))
+
+    # Exact O(n) leave-one-out jackknife means for acceleration a_hat
+    total = float(np.sum(clean))
+    jack_means = (total - clean) / float(n - 1)
+    jack_diff = float(np.mean(jack_means)) - jack_means
+    denom = 6.0 * float(np.sum(jack_diff ** 2) ** 1.5)
+    a_hat = float(np.sum(jack_diff ** 3) / denom) if denom > 1e-18 else 0.0
+
+    alpha = 0.5 * (1.0 - confidence)
+    z_lo = float(stats.norm.ppf(alpha))
+    z_hi = float(stats.norm.ppf(1.0 - alpha))
+
+    def _adj_q(z_alpha: float) -> float:
+        num = z0 + z_alpha
+        den = 1.0 - a_hat * num
+        if abs(den) <= 1e-9:
+            return float(stats.norm.cdf(z_alpha))
+        return float(np.clip(stats.norm.cdf(z0 + num / den), 0.0, 1.0))
+
+    q_lo, q_hi = _adj_q(z_lo), _adj_q(z_hi)
+    return float(np.quantile(boot_means, min(q_lo, q_hi))), float(np.quantile(boot_means, max(q_lo, q_hi)))
+
+
+def exact_paired_permutation_p(
+    deltas: np.ndarray,
+    *,
+    max_exact_n: int = 20,
+    n_mc: int = 10_000,
+    seed: int = 42,
+) -> float:
+    """Exact two-sided Fisher sign-flip permutation p-value for paired differences.
+
+    For :math:`1 \\le N \\le \\text{max\\_exact\\_n}` (e.g. :math:`N = 12` subjects,
+    :math:`2^{12} = 4096` sign configurations), enumerates **all** :math:`2^N`
+    hypercube sign flips exactly with zero rank loss or normal approximation.
+    For larger :math:`N`, uses the unbiased Phipson-Smyth Monte Carlo estimator.
+    """
+    clean = np.asarray(deltas, dtype=float)
+    clean = clean[np.isfinite(clean)]
+    n = int(clean.size)
+    if n == 0:
+        return float("nan")
+    obs_abs = abs(float(np.sum(clean)))
+    if obs_abs <= 1e-15:
+        return 1.0
+
+    if n <= int(max_exact_n):
+        bits = ((np.arange(1 << n, dtype=np.uint32)[:, None] >> np.arange(n, dtype=np.uint32)) & 1)
+        signs = 2.0 * bits.astype(np.float64) - 1.0
+        perm_abs_sums = np.abs(signs @ clean)
+        return float(np.mean(perm_abs_sums >= obs_abs - 1e-12))
+
+    rng = np.random.default_rng(seed)
+    signs_mc = rng.choice((-1.0, 1.0), size=(int(n_mc), n))
+    perm_abs_sums = np.abs(signs_mc @ clean)
+    exceed = int(np.sum(perm_abs_sums >= obs_abs - 1e-12))
+    return float((exceed + 1) / (int(n_mc) + 1))
+
+
+def hodges_lehmann_location(deltas: np.ndarray) -> float:
+    """Exact Hodges-Lehmann pseudomedian :math:`\\text{median}_{1 \\le i \\le j \\le n} \\frac{\\Delta_i + \\Delta_j}{2}`.
+
+    The location estimator mathematically dual to the Wilcoxon signed-rank test.
+    """
+    clean = np.asarray(deltas, dtype=float)
+    clean = clean[np.isfinite(clean)]
+    n = int(clean.size)
+    if n == 0:
+        return float("nan")
+    iu, ju = np.triu_indices(n)
+    walsh = 0.5 * (clean[iu] + clean[ju])
+    return float(np.median(walsh))
+
+
+def matched_rank_biserial(deltas: np.ndarray) -> float:
+    """Matched-pairs rank-biserial correlation :math:`r_{\\text{rb}} \\in [-1, 1]`.
+
+    Defined as :math:`(W^+ - W^-) / (n_{\\text{nz}}(n_{\\text{nz}} + 1) / 2)` on
+    non-zero paired differences; negative values mean Candidate < Reference.
+    """
+    clean = np.asarray(deltas, dtype=float)
+    clean = clean[np.isfinite(clean)]
+    nz = clean[np.abs(clean) > 1e-12]
+    n_nz = int(nz.size)
+    if n_nz == 0:
+        return 0.0
+    ranks = stats.rankdata(np.abs(nz), method="average")
+    w_pos = float(np.sum(ranks[nz > 0.0]))
+    w_neg = float(np.sum(ranks[nz < 0.0]))
+    total_rank = 0.5 * n_nz * (n_nz + 1)
+    return float((w_pos - w_neg) / total_rank)
 
 
 def _wilcoxon_p(deltas: np.ndarray) -> float:
@@ -153,10 +304,11 @@ def analyze_research_results(
     )
     for (cond_id, drop_min, algo_id), grp in merged.groupby(["condition_id", "dropout_minutes", "algorithm_id"]):
         deltas = (grp[metric] - grp["ctrl_metric"]).to_numpy(dtype=float)
-        ci_lo, ci_hi = paired_bootstrap_ci(
+        ci_lo, ci_hi = bca_bootstrap_ci(
             deltas, confidence=proto.confidence_level, n_boot=proto.bootstrap_resamples, seed=plan.master_seed
         )
         p_raw = _wilcoxon_p(deltas)
+        p_perm = exact_paired_permutation_p(deltas, seed=plan.master_seed)
         paired_rows.append(
             {
                 "condition_id": str(cond_id),
@@ -164,17 +316,21 @@ def analyze_research_results(
                 "algorithm_id": str(algo_id),
                 "n_paired_patients": int(len(deltas)),
                 "mean_delta_mae": float(np.mean(deltas)),
+                "hodges_lehmann_delta": hodges_lehmann_location(deltas),
                 "ci95_delta_low": ci_lo,
                 "ci95_delta_high": ci_hi,
                 "median_delta_mae": float(np.median(deltas)),
+                "rank_biserial_r": matched_rank_biserial(deltas),
                 "pct_patients_degraded": 100.0 * float(np.mean(deltas > 0.0)),
                 "worst_patient_delta_mae": float(np.max(deltas)),
                 "wilcoxon_p_raw": p_raw,
+                "permutation_p_exact": p_perm,
             }
         )
     paired_summary = pd.DataFrame(paired_rows)
     if not paired_summary.empty:
         paired_summary["p_holm_bonferroni"] = holm_bonferroni(paired_summary["wilcoxon_p_raw"].tolist())
+        paired_summary["q_benjamini_hochberg"] = benjamini_hochberg_fdr(paired_summary["permutation_p_exact"].tolist())
         paired_summary = paired_summary.sort_values(["dropout_minutes", "mean_delta_mae"]).reset_index(drop=True)
 
     # 4. Generalization on strictly held-out UNSEEN profiles vs DEV profiles

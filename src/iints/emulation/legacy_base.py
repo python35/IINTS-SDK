@@ -148,9 +148,10 @@ class LegacyEmulator(InsulinAlgorithm):
             'cumulative_insulin': 0.0,
             'suspended_until': 0,  # timestamp
             'mode': 'auto',  # 'auto', 'manual', 'safe_mode'
-            'last_decision_time': 0,
+            'last_decision_time': None,
             'integral_term': 0.0,
-            'previous_glucose': None
+            'previous_glucose': None,
+            'external_predicted_30min': None,
         }
     
     def reset(self):
@@ -283,50 +284,62 @@ class LegacyEmulator(InsulinAlgorithm):
         """
         Adapts the InsulinAlgorithm interface to the LegacyEmulator's emulate_decision.
         """
-        self.why_log = [] # Clear why_log for this prediction cycle
+        self.why_log = []  # Clear why_log for this prediction cycle
 
-        # Velocity calculation, considering previous glucose state
-        previous_glucose = self.state.get('previous_glucose', algo_input.current_glucose)
-        
-        # Avoid division by zero if time_step is 0 or if called at current_time=0 with no prev glucose
-        if algo_input.time_step > 0:
-            velocity_calc = (algo_input.current_glucose - previous_glucose) / algo_input.time_step
+        previous_glucose = self.state.get('previous_glucose')
+        if previous_glucose is None or algo_input.time_step <= 0 or self.state.get('last_decision_time') is None:
+            velocity_for_emulator = 0.0
         else:
-            velocity_calc = 0.0 # Or handle as error
-        
-        # If the first step, velocity might be zero, or need external init
-        # Use initial velocity as 0 if it's the very first step of the simulation
-        if self.state.get('last_decision_time') is None:
-            velocity_for_emulator = 0.0 
+            velocity_for_emulator = (algo_input.current_glucose - float(previous_glucose)) / float(algo_input.time_step)
+
+        ext_pred = algo_input.predicted_glucose_30min
+        if ext_pred is not None and float(ext_pred) == float(ext_pred):
+            self.state['external_predicted_30min'] = float(ext_pred)
         else:
-            velocity_for_emulator = velocity_calc
+            self.state['external_predicted_30min'] = None
 
-        emulator_decision = self.emulate_decision(
-            glucose=algo_input.current_glucose,
-            velocity=velocity_for_emulator,
-            insulin_on_board=algo_input.insulin_on_board,
-            carbs=algo_input.carb_intake,
-            current_time=algo_input.current_time # Use the correct current_time
-        )
-        self.state['previous_glucose'] = algo_input.current_glucose # Update state
-        self.state['last_decision_time'] = algo_input.current_time # Update last decision time
+        try:
+            emulator_decision = self.emulate_decision(
+                glucose=algo_input.current_glucose,
+                velocity=velocity_for_emulator,
+                insulin_on_board=algo_input.insulin_on_board,
+                carbs=algo_input.carb_intake,
+                current_time=algo_input.current_time,
+            )
+        finally:
+            self.state['external_predicted_30min'] = None
 
+        self.state['previous_glucose'] = algo_input.current_glucose
+        self.state['last_decision_time'] = algo_input.current_time
 
-        # Transfer emulator_decision.reasoning to why_log
         for reason_str in emulator_decision.reasoning:
             self._log_reason(reason_str, "emulator_logic")
         for override_str in emulator_decision.safety_overrides:
             self._log_reason(override_str, "emulator_safety", clinical_impact="Safety Override")
 
+        total_delivered = max(0.0, float(emulator_decision.insulin_delivered))
+        raw_meal_bolus = (
+            float(algo_input.carb_intake) / float(self.behavior.carb_ratio)
+            if (algo_input.carb_intake > 0.0 and self.behavior.carb_ratio > 0.0)
+            else 0.0
+        )
+        meal_bolus = min(total_delivered, raw_meal_bolus)
+        remaining = max(0.0, total_delivered - meal_bolus)
+        scheduled_basal = max(
+            0.0,
+            float(algo_input.basal_rate_u_per_hr or 0.0) * max(float(algo_input.time_step), 0.0) / 60.0,
+        )
+        basal_insulin = min(remaining, scheduled_basal)
+        correction_bolus = max(0.0, remaining - basal_insulin)
 
-        # Convert EmulatorDecision to the format expected by Simulator
         return {
-            "total_insulin_delivered": emulator_decision.insulin_delivered,
-            "basal_insulin": emulator_decision.insulin_delivered, # Simplified, assume all is basal/correction
-            "bolus_insulin": 0.0,
-            "correction_bolus": emulator_decision.insulin_delivered, # Simplified
-            "uncertainty": 1.0 - emulator_decision.confidence, # Higher uncertainty for lower confidence
-            "fallback_triggered": True if emulator_decision.safety_overrides else False, # Re-using this flag
+            "total_insulin_delivered": total_delivered,
+            "basal_insulin": basal_insulin,
+            "bolus_insulin": meal_bolus + correction_bolus,
+            "correction_bolus": correction_bolus,
+            "meal_bolus": meal_bolus,
+            "uncertainty": 1.0 - emulator_decision.confidence,
+            "fallback_triggered": True if emulator_decision.safety_overrides else False,
         }
     
     def get_decision_history(self) -> List[EmulatorDecision]:

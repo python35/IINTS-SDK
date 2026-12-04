@@ -23,6 +23,11 @@ import pandas as pd
 from scipy import stats
 
 from iints.analysis.error_grid import clarke_zones
+from iints.analysis.glycemic_math import (
+    bartlett_effective_sample_size,
+    glycemic_risk_rmse,
+    winkler_interval_score,
+)
 from iints.analysis.prediction_accuracy import glycemic_range
 from iints.forecasting.data.ohio_adapter import (
     load_carelink_benchmark_dataset,
@@ -39,30 +44,61 @@ from iints.forecasting.schemas import (
     ForecastingExperimentConfig,
     WindowSpec,
 )
-from iints.research.statistics import paired_bootstrap_ci
+from iints.research.statistics import (
+    bca_bootstrap_ci,
+    exact_paired_permutation_p,
+    hodges_lehmann_location,
+    matched_rank_biserial,
+    paired_bootstrap_ci,
+)
 from iints.sdk2.reproducibility import capture_provenance, sha256_json
 
 __all__ = [
     "evaluate_predictions",
+    "evaluate_hypo_event_detection",
     "compare_models_by_subject",
     "run_phase2_baseline_benchmark",
 ]
 
 
-def _scalar_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
+def _scalar_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    lower_90: np.ndarray | None = None,
+    upper_90: np.ndarray | None = None,
+    conformal_alpha: float = 0.10,
+) -> Dict[str, float]:
     if not (np.all(np.isfinite(y_true)) and np.all(np.isfinite(y_pred))):
         raise ValueError("evaluate_predictions requires strictly finite y_true and y_pred arrays.")
-    err = np.abs(y_true - y_pred)
+    signed = y_pred - y_true
+    err = np.abs(signed)
     zones = clarke_zones(y_true, y_pred)
-    return {
+    pos_ok = (y_true > 0.0) & (y_pred > 0.0)
+    risk_rmse = glycemic_risk_rmse(y_true[pos_ok], y_pred[pos_ok]) if np.any(pos_ok) else float("nan")
+    n_eff = bartlett_effective_sample_size(signed)
+    out = {
         "n_samples": int(len(y_true)),
+        "n_effective_bartlett": round(float(n_eff), 2),
         "mae": float(np.mean(err)),
-        "rmse": float(np.sqrt(np.mean((y_true - y_pred) ** 2))),
+        "rmse": float(np.sqrt(np.mean(signed ** 2))),
+        "risk_space_rmse": float(risk_rmse),
         "median_abs_error": float(np.median(err)),
         "p95_abs_error": float(np.quantile(err, 0.95)),
-        "bias": float(np.mean(y_pred - y_true)),
+        "bias": float(np.mean(signed)),
         "clarke_ab_pct": 100.0 * float(np.mean(np.isin(zones, ["A", "B"]))),
     }
+    if lower_90 is not None and upper_90 is not None and len(lower_90) == len(y_true):
+        cov_pct = 100.0 * float(np.mean((y_true >= lower_90) & (y_true <= upper_90)))
+        widths = np.maximum(0.0, upper_90 - lower_90)
+        wink = winkler_interval_score(y_true, lower_90, upper_90, alpha=float(conformal_alpha))
+        out["conformal_level_pct"] = round(100.0 * (1.0 - float(conformal_alpha)), 1)
+        out["empirical_coverage_pct"] = cov_pct
+        out["mean_interval_width_mgdl"] = float(np.mean(widths))
+        out["median_interval_width_mgdl"] = float(np.median(widths))
+        out["winkler_interval_score"] = float(wink)
+        out["coverage_90_pct"] = cov_pct
+        out["winkler_90_score"] = float(wink)
+    return out
 
 
 def evaluate_predictions(
@@ -71,24 +107,35 @@ def evaluate_predictions(
     *,
     model_id: str,
     sample_interval_minutes: float = 5.0,
+    lower_90: np.ndarray | None = None,
+    upper_90: np.ndarray | None = None,
+    conformal_alpha: float = 0.10,
 ) -> Dict[str, Any]:
     """Compute pooled, per-subject, glycemic-range, and rate-of-change evaluations."""
     y_true = np.asarray(split.y, dtype=float)
     pred = np.asarray(y_pred, dtype=float)
     if y_true.shape != pred.shape or len(y_true) == 0:
         raise ValueError("Non-empty matching split.y and y_pred required.")
+    lo_arr = np.asarray(lower_90, dtype=float) if lower_90 is not None else None
+    hi_arr = np.asarray(upper_90, dtype=float) if upper_90 is not None else None
 
-    pooled = _scalar_metrics(y_true, pred)
+    pooled = _scalar_metrics(y_true, pred, lo_arr, hi_arr, conformal_alpha=conformal_alpha)
 
     subj_rows: List[Dict[str, Any]] = []
     for subj in sorted(set(split.subject_ids.tolist())):
         mask = split.subject_ids == subj
-        m = _scalar_metrics(y_true[mask], pred[mask])
+        m = _scalar_metrics(
+            y_true[mask],
+            pred[mask],
+            lo_arr[mask] if lo_arr is not None else None,
+            hi_arr[mask] if hi_arr is not None else None,
+            conformal_alpha=conformal_alpha,
+        )
         subj_rows.append({"model_id": model_id, "subject_id": str(subj), **m})
     per_subject_df = pd.DataFrame(subj_rows)
 
     subj_maes = per_subject_df["mae"].to_numpy(dtype=float)
-    subject_distribution = {
+    subject_distribution: Dict[str, Any] = {
         "n_subjects": int(len(per_subject_df)),
         "mean_subject_mae": float(np.mean(subj_maes)),
         "sd_subject_mae": float(np.std(subj_maes, ddof=1)) if len(subj_maes) > 1 else 0.0,
@@ -97,6 +144,14 @@ def evaluate_predictions(
         "min_subject_mae": float(np.min(subj_maes)),
         "max_subject_mae": float(np.max(subj_maes)),
     }
+    if "empirical_coverage_pct" in per_subject_df.columns:
+        subj_covs = per_subject_df["empirical_coverage_pct"].to_numpy(dtype=float)
+        subject_distribution["min_subject_pi_coverage_pct"] = float(np.min(subj_covs))
+        subject_distribution["median_subject_pi_coverage_pct"] = float(np.median(subj_covs))
+        subject_distribution["iqr_subject_pi_coverage_pct"] = float(
+            np.quantile(subj_covs, 0.75) - np.quantile(subj_covs, 0.25)
+        )
+        subject_distribution["max_subject_pi_coverage_pct"] = float(np.max(subj_covs))
 
     ranges = glycemic_range(y_true)
     range_rows: List[Dict[str, Any]] = []
@@ -104,13 +159,24 @@ def evaluate_predictions(
         mask = ranges == r_label
         if np.any(mask):
             range_rows.append(
-                {"model_id": model_id, "glycemic_range": r_label, **_scalar_metrics(y_true[mask], pred[mask])}
+                {
+                    "model_id": model_id,
+                    "glycemic_range": r_label,
+                    **_scalar_metrics(
+                        y_true[mask],
+                        pred[mask],
+                        lo_arr[mask] if lo_arr is not None else None,
+                        hi_arr[mask] if hi_arr is not None else None,
+                        conformal_alpha=conformal_alpha,
+                    ),
+                }
             )
     by_range_df = pd.DataFrame(range_rows)
 
-    lag_steps = min(3, split.X.shape[1] - 1)
+    g_ch = split.X[:, :, 0] if split.X.ndim == 3 else split.X
+    lag_steps = min(3, g_ch.shape[1] - 1)
     if lag_steps >= 1:
-        roc = (split.X[:, -1] - split.X[:, -1 - lag_steps]) / (lag_steps * sample_interval_minutes)
+        roc = (g_ch[:, -1] - g_ch[:, -1 - lag_steps]) / (lag_steps * sample_interval_minutes)
     else:
         roc = np.zeros(len(y_true))
     roc_labels = np.where(roc < -1.0, "falling_fast_or_mod", np.where(roc > 1.0, "rising_fast_or_mod", "steady"))
@@ -119,7 +185,17 @@ def evaluate_predictions(
         mask = roc_labels == r_lbl
         if np.any(mask):
             roc_rows.append(
-                {"model_id": model_id, "rate_regime": r_lbl, **_scalar_metrics(y_true[mask], pred[mask])}
+                {
+                    "model_id": model_id,
+                    "rate_regime": r_lbl,
+                    **_scalar_metrics(
+                        y_true[mask],
+                        pred[mask],
+                        lo_arr[mask] if lo_arr is not None else None,
+                        hi_arr[mask] if hi_arr is not None else None,
+                        conformal_alpha=conformal_alpha,
+                    ),
+                }
             )
     by_rate_df = pd.DataFrame(roc_rows)
 
@@ -159,7 +235,11 @@ def compare_models_by_subject(
     deltas = (merged["cand_mae"] - merged["ref_mae"]).to_numpy(dtype=float)
     n_subj = int(len(deltas))
 
-    ci_lo, ci_hi = paired_bootstrap_ci(deltas, confidence=0.95, n_boot=2000, seed=seed)
+    ci_lo, ci_hi = bca_bootstrap_ci(deltas, confidence=0.95, n_boot=4000, seed=seed)
+    ci_pct_lo, ci_pct_hi = paired_bootstrap_ci(deltas, confidence=0.95, n_boot=2000, seed=seed)
+    hl_delta = hodges_lehmann_location(deltas)
+    r_rb = matched_rank_biserial(deltas)
+    perm_p = exact_paired_permutation_p(deltas, seed=seed)
     iqr_d = float(np.quantile(deltas, 0.75) - np.quantile(deltas, 0.25)) if n_subj > 0 else float("nan")
 
     p_val = float("nan")
@@ -170,7 +250,7 @@ def compare_models_by_subject(
         p_val = float(stats.wilcoxon(nonzero, alternative="two-sided", method=method).pvalue)
         min_p = 2.0 ** (1 - n_nz) if n_nz <= 25 else 0.0
         stat_note = (
-            f"Two-sided Wilcoxon ({method}) on N={n_subj} independent subjects "
+            f"Two-sided Wilcoxon ({method}) & exact 2^N sign-flip permutation on N={n_subj} independent subjects "
             f"(nonzero pairs={n_nz}, minimum attainable exact p={min_p:.6f}). "
             "For multi-seed neural models, predictions/errors must be averaged per subject first."
         )
@@ -188,14 +268,19 @@ def compare_models_by_subject(
         "candidate_model": candidate_eval["model_id"],
         "n_subjects": n_subj,
         "mean_delta_mae": float(np.mean(deltas)) if n_subj else float("nan"),
+        "hodges_lehmann_delta": hl_delta,
         "ci95_delta_low": ci_lo,
         "ci95_delta_high": ci_hi,
+        "ci95_percentile_low": ci_pct_lo,
+        "ci95_percentile_high": ci_pct_hi,
         "median_delta_mae": float(np.median(deltas)) if n_subj else float("nan"),
         "iqr_delta_mae": iqr_d,
+        "rank_biserial_r": r_rb,
         "min_delta_mae": float(np.min(deltas)) if n_subj else float("nan"),
         "max_delta_mae": float(np.max(deltas)) if n_subj else float("nan"),
         "subjects_improved": int(np.sum(deltas < 0.0)),
         "wilcoxon_p_value": p_val,
+        "exact_permutation_p_value": perm_p,
         "statistical_qualification": stat_note,
         "paired_table": merged.assign(delta_mae=deltas),
     }
@@ -429,4 +514,85 @@ def run_phase2_baseline_benchmark(
         "registry_entries": registry.list_entries(),
         "report_path": report_path,
         "pooled_summary": pooled_df,
+    }
+
+
+def evaluate_hypo_event_detection(
+    y_true: np.ndarray,
+    hypo_prob: np.ndarray,
+    *,
+    threshold_mgdl: float = 70.0,
+    n_ece_bins: int = 10,
+) -> Dict[str, float]:
+    """Evaluate calibrated probabilistic hypoglycemia warning :math:`\\hat{P}(G_{t+h} < 70 \\mid x_t)`.
+
+    Computes exact Mann-Whitney AUROC, step-wise Average Precision (PR-AUC),
+    Brier Score, Brier Skill Score (vs. climatological prevalence), 10-bin
+    Expected Calibration Error (ECE), and Sensitivity at >= 90% Specificity.
+    """
+    yt = np.asarray(y_true, dtype=np.float64).ravel()
+    pr = np.clip(np.asarray(hypo_prob, dtype=np.float64).ravel(), 0.0, 1.0)
+    if yt.size == 0 or pr.size != yt.size:
+        raise ValueError("evaluate_hypo_event_detection requires matching non-empty y_true and hypo_prob.")
+
+    events = (yt < float(threshold_mgdl)).astype(np.float64)
+    n_pos = int(np.sum(events))
+    n_neg = int(yt.size - n_pos)
+    prev = float(np.mean(events))
+    brier = float(np.mean((pr - events) ** 2))
+    brier_clim = prev * (1.0 - prev)
+    bss = float(1.0 - brier / brier_clim) if brier_clim > 1e-12 else float("nan")
+
+    # 10-bin Expected Calibration Error (ECE)
+    bins = np.linspace(0.0, 1.0, int(n_ece_bins) + 1)
+    ece = 0.0
+    for b_idx in range(int(n_ece_bins)):
+        lo_b, hi_b = bins[b_idx], bins[b_idx + 1]
+        mask = (pr >= lo_b) & (pr <= hi_b if b_idx == n_ece_bins - 1 else pr < hi_b)
+        if np.any(mask):
+            ece += (float(np.sum(mask)) / float(yt.size)) * abs(float(np.mean(pr[mask])) - float(np.mean(events[mask])))
+
+    if n_pos == 0 or n_neg == 0:
+        return {
+            "n_samples": float(yt.size),
+            "n_hypo_events": float(n_pos),
+            "hypo_prevalence_pct": 100.0 * prev,
+            "brier_score": brier,
+            "brier_skill_score": bss,
+            "ece": float(ece),
+            "auroc": float("nan"),
+            "average_precision": float("nan"),
+            "sens_at_90spec_pct": float("nan"),
+        }
+
+    # Exact Mann-Whitney-Wilcoxon tie-aware AUROC via scipy.stats.rankdata
+    ranks = stats.rankdata(pr, method="average")
+    auroc = float((np.sum(ranks[events == 1.0]) - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
+
+    # Descending threshold sweep for Average Precision & Sensitivity @ >= 90% Specificity
+    order = np.argsort(-pr, kind="mergesort")
+    ev_sorted = events[order]
+    tp_cum = np.cumsum(ev_sorted)
+    fp_cum = np.cumsum(1.0 - ev_sorted)
+    precision = tp_cum / np.maximum(1.0, tp_cum + fp_cum)
+    recall = tp_cum / float(n_pos)
+    spec = 1.0 - (fp_cum / float(n_neg))
+
+    # Exact step-wise Average Precision sum((R_i - R_{i-1}) * P_i) at positive hits
+    pos_hits = ev_sorted == 1.0
+    ap = float(np.sum(precision[pos_hits]) / float(n_pos))
+
+    valid_90 = spec >= 0.90
+    sens_90 = 100.0 * float(np.max(recall[valid_90])) if np.any(valid_90) else 0.0
+
+    return {
+        "n_samples": float(yt.size),
+        "n_hypo_events": float(n_pos),
+        "hypo_prevalence_pct": 100.0 * prev,
+        "brier_score": brier,
+        "brier_skill_score": bss,
+        "ece": float(ece),
+        "auroc": auroc,
+        "average_precision": ap,
+        "sens_at_90spec_pct": sens_90,
     }

@@ -109,7 +109,11 @@ def _train_numpy_gru(
     train_losses: List[float] = []
     val_losses: List[float] = []
 
-    for _epoch in range(max(1, int(max_epochs))):
+    n_epochs = max(1, int(max_epochs))
+    weight_decay = 1e-4
+    lr_min = 0.1 * float(lr)
+    for ep in range(n_epochs):
+        lr_ep = lr_min + 0.5 * (float(lr) - lr_min) * (1.0 + float(np.cos(np.pi * ep / n_epochs)))
         perm = rng.permutation(n_samples)
         epoch_loss_sum = 0.0
 
@@ -177,7 +181,9 @@ def _train_numpy_gru(
                 v_state[k] = beta2 * v_state[k] + (1.0 - beta2) * (g_clip ** 2)
                 m_hat = m_state[k] / (1.0 - beta1 ** step_num)
                 v_hat = v_state[k] / (1.0 - beta2 ** step_num)
-                params[k] -= lr * m_hat / (np.sqrt(v_hat) + eps)
+                if not k.startswith("b_"):
+                    params[k] *= (1.0 - lr_ep * weight_decay)
+                params[k] -= lr_ep * m_hat / (np.sqrt(v_hat) + eps)
 
         train_losses.append(float(epoch_loss_sum / max(1, n_samples)))
 
@@ -353,6 +359,11 @@ class GRUGlucosePredictor(WindowForecaster):
             self.weights = w
             self.train_loss_history = tr_h
             self.val_mae_history = va_h
+
+        if X_val is not None and y_v_mgdl is not None and len(y_v_mgdl) > 0:
+            self.calibrate_conformal(np.asarray(X_val, dtype=np.float64), y_v_mgdl, alpha=0.10)
+        else:
+            self.calibrate_conformal(arr_tr, y_tr, alpha=0.10)
         return self
 
     def _fit_torch(
@@ -379,7 +390,19 @@ class GRUGlucosePredictor(WindowForecaster):
             gru = nn.GRU(input_size=n_feat, hidden_size=self.hidden_size, num_layers=1, batch_first=True).to(dev)
             head = nn.Linear(self.hidden_size, 1).to(dev)
 
-        opt = torch.optim.Adam(list(gru.parameters()) + list(head.parameters()), lr=self.learning_rate)
+        all_named = list(gru.named_parameters()) + list(head.named_parameters())
+        all_params = [p for _, p in all_named]
+        decay_params = [p for _, p in all_named if p.ndim >= 2]
+        nodecay_params = [p for _, p in all_named if p.ndim < 2]
+        foreach_flag = True if dev.type == "cuda" else None
+        opt = torch.optim.AdamW(
+            [{"params": decay_params, "weight_decay": 1e-4}, {"params": nodecay_params, "weight_decay": 0.0}],
+            lr=self.learning_rate,
+            foreach=foreach_flag,
+        )
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+            opt, T_max=max(1, self.max_epochs), eta_min=0.1 * self.learning_rate
+        )
         loss_fn = nn.SmoothL1Loss(beta=0.5)
 
         x_t = torch.tensor(z_tr, dtype=torch.float32, device=dev)
@@ -405,19 +428,24 @@ class GRUGlucosePredictor(WindowForecaster):
             for _ in range(max(1, self.max_epochs)):
                 gru.train()
                 head.train()
-                perm = rng.permutation(len(z_tr))
-                ep_loss = 0.0
-                for s in range(0, len(z_tr), max(1, self.batch_size)):
-                    idx = perm[s : s + self.batch_size]
-                    opt.zero_grad()
-                    out_seq, _ = gru(x_t[idx])
+                perm_t = torch.as_tensor(rng.permutation(len(z_tr)), dtype=torch.long, device=dev)
+                x_shuf = x_t.index_select(0, perm_t)
+                y_shuf = y_t.index_select(0, perm_t)
+                ep_loss_t = torch.zeros((), dtype=torch.float32, device=dev)
+                bsz_step = max(1, self.batch_size)
+                for s in range(0, len(z_tr), bsz_step):
+                    xb = x_shuf[s : s + bsz_step]
+                    yb = y_shuf[s : s + bsz_step]
+                    opt.zero_grad(set_to_none=True)
+                    out_seq, _ = gru(xb)
                     pred = head(out_seq[:, -1, :])
-                    loss = loss_fn(pred, y_t[idx])
+                    loss = loss_fn(pred, yb)
                     loss.backward()
-                    nn.utils.clip_grad_norm_(list(gru.parameters()) + list(head.parameters()), 2.0)
+                    nn.utils.clip_grad_norm_(all_params, 2.0, foreach=foreach_flag)
                     opt.step()
-                    ep_loss += float(loss.item()) * len(idx)
-                self.train_loss_history.append(float(ep_loss / max(1, len(z_tr))))
+                    ep_loss_t = ep_loss_t + loss.detach() * xb.shape[0]
+                sched.step()
+                self.train_loss_history.append(float(ep_loss_t.item()) / max(1, len(z_tr)))
 
                 if xv_t is not None and lv_t is not None and yv_t is not None:
                     gru.eval()
@@ -543,6 +571,7 @@ class GRUGlucosePredictor(WindowForecaster):
             "weights": {k: v.tolist() for k, v in self.weights.items()},
             "train_loss_history": self.train_loss_history,
             "val_mae_history": self.val_mae_history,
+            "conformal_state": self._serialize_conformal(),
         }
 
     @classmethod
@@ -561,4 +590,5 @@ class GRUGlucosePredictor(WindowForecaster):
         inst.weights = {k: np.asarray(v, dtype=np.float64) for k, v in payload["weights"].items()}
         inst.train_loss_history = [float(x) for x in payload.get("train_loss_history", [])]
         inst.val_mae_history = [float(x) for x in payload.get("val_mae_history", [])]
+        inst._restore_conformal(payload)
         return inst

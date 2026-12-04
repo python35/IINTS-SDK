@@ -51,6 +51,38 @@ from .physiology import (
 )
 
 
+
+# Shipped subcutaneous insulin absorption and gastric emptying (R6, R7).
+#
+# Until October 2026 the absorption constant was taken from
+# ``insulin_peak_time`` (default 75 min), which is an *action*-peak setting,
+# and gastric emptying from ``carb_absorption_duration_minutes / 3`` (80 min).
+# Both put the model well outside what is reported for rapid-acting analogues
+# and for mixed-meal emptying. The shipped defaults are now the literature
+# values; the precedence rule is the same one used for R9 and R10: an explicit
+# override wins, then an explicitly set related field, then this default.
+DEFAULT_INSULIN_ABSORPTION_TMAX_MINUTES = 55.0
+
+# Insulin suppression of endogenous glucose production (R4).
+#
+# Derived, not fitted. The shipped Hovorka parameter set writes production as
+# ``EGP_0 * (1 - x3)`` and settles at x3 = 0.28153 under basal insulin,
+# independent of the programmed basal rate. Production with no insulin is
+# therefore 1/(1 - 0.28153) = 1.392 times the basal value, which is a
+# suppression of 0.392 in the parameterisation used here.
+#
+# A value of 1.0 would make Bergman pass all eight acceptance bands instead of
+# seven, and was deliberately NOT chosen: nothing supports it except the bands
+# themselves, and tuning a model to its own acceptance criteria is calibration,
+# not validation. See docs/DEFECT_REGISTER_NL.md, defect R4.
+DEFAULT_EGP_INSULIN_SUPPRESSION = 0.392
+DEFAULT_GASTRIC_EMPTYING_MINUTES = 40.0
+
+# The signature defaults these two fields carry. A caller who passes something
+# else is taken to mean it, and keeps the pre-October-2026 derivation.
+_LEGACY_INSULIN_PEAK_TIME = 75.0
+_LEGACY_CARB_ABSORPTION_DURATION_MINUTES = 240.0
+
 @dataclass
 class BergmanParameters:
     """Physiological parameters for the Bergman Minimal Model."""
@@ -160,6 +192,7 @@ class BergmanPatientModel:
         insulin_action_reference: str = "basal",
         insulin_absorption_tmax_minutes: Optional[float] = None,
         gastric_emptying_minutes: Optional[float] = None,
+        egp_insulin_suppression: float = DEFAULT_EGP_INSULIN_SUPPRESSION,
         **kwargs: Any,
     ) -> None:
         if kwargs:
@@ -281,7 +314,13 @@ class BergmanPatientModel:
                     "Pass stem-cell parameters either through bergman_params "
                     "or constructor arguments, not both"
                 )
-            self.params = bergman_params
+            import dataclasses as _dataclasses
+
+            _base = bergman_params
+            _default_k_abs = BergmanParameters.__dataclass_fields__["k_abs"].default
+            if float(_base.k_abs) == float(_default_k_abs):
+                _base = _dataclasses.replace(_base, k_abs=float(glucose_absorption_rate))
+            self.params = _base
         else:
             self.params = BergmanParameters(
                 p1=0.028 * max(float(glucose_decay_rate), 1e-6) / 0.05,
@@ -295,17 +334,26 @@ class BergmanPatientModel:
                 k_a=1.0 / max(float(
                     insulin_absorption_tmax_minutes
                     if insulin_absorption_tmax_minutes is not None
-                    else insulin_peak_time), 1.0),
+                    else insulin_peak_time
+                    if float(insulin_peak_time) != _LEGACY_INSULIN_PEAK_TIME
+                    else DEFAULT_INSULIN_ABSORPTION_TMAX_MINUTES), 1.0),
                 tau_meal=(
                     float(gastric_emptying_minutes)
                     if gastric_emptying_minutes is not None
-                    else max(45.0, min(float(carb_absorption_duration_minutes) / 3.0, 100.0))),
+                    else max(45.0, min(float(carb_absorption_duration_minutes) / 3.0, 100.0))
+                    if float(carb_absorption_duration_minutes)
+                    != _LEGACY_CARB_ABSORPTION_DURATION_MINUTES
+                    else DEFAULT_GASTRIC_EMPTYING_MINUTES),
                 k_abs=float(glucose_absorption_rate),
                 stem_cell_engraftment_percent=stem_cell_engraftment_percent,
                 stem_cell_subq_fraction=stem_cell_subq_fraction,
                 immune_rejection_rate=immune_rejection_rate,
                 gamma=0.005 if stem_cell_engraftment_percent > 0 else 0.0,
             )
+        if (not np.isfinite(egp_insulin_suppression)
+                or egp_insulin_suppression < 0.0):
+            raise ValueError("egp_insulin_suppression must be finite and non-negative")
+        self.egp_insulin_suppression = float(egp_insulin_suppression)
         self._p3_per_isf = self.params.p3 / max(float(insulin_sensitivity), 1e-6)
         self._refresh_basal_steady_state()
 
@@ -972,8 +1020,39 @@ class BergmanPatientModel:
         softplus_diff = smooth_threshold_excess(G, threshold=162.0, splay=10.0)
         F_R = 0.003 * softplus_diff
 
+        # --- Endogenous glucose production, suppressible by insulin (R4) ---
+        # The minimal model folds hepatic production into the constant
+        # ``p1 * Gb``. That keeps the basal steady state right but means a
+        # patient who receives no insulin at all returns to Gb instead of
+        # climbing: with X -> 0 the equation reduces to -p1 * (G - Gb).
+        #
+        # ``egp_insulin_suppression`` lets plasma insulin suppress production
+        # relative to its basal value. At I = Ib nothing changes, so a scale of
+        # 0.0 and a patient at basal both reproduce the published model
+        # exactly; with the pump stopped, I decays and production rises toward
+        # ``p1 * Gb * (1 + s)``.
+        suppression = self.egp_insulin_suppression
+        if suppression > 0.0 and self._basal_plasma_insulin_mU_L > 0.0:
+            # Hovorka writes hepatic production as EGP_0 * (1 - s_EGP * I):
+            # un-suppressed output at I = 0 is 1 + suppression, while insulin
+            # sensitivity (p3_eff / p3) scales the insulin-mediated suppression
+            # term (s_EGP * I), never lowering I = 0 output under resistance or
+            # amplifying I = 0 output during exercise.
+            relative_insulin = max(0.0, I) / self._basal_plasma_insulin_mU_L
+            sensitivity_factor = p3_eff / p.p3 if p.p3 > 0.0 else 1.0
+            production_factor = max(
+                0.0,
+                1.0 + suppression * (1.0 - sensitivity_factor * relative_insulin),
+            )
+        else:
+            production_factor = 1.0
+
+        hepatic_basal_egp = p.p1 * stress_p1_multiplier * Gb_eff
+        basal_production = p1_eff * Gb_eff + hepatic_basal_egp * (production_factor - 1.0)
+
         # --- dG/dt ---
-        dGdt = -(p1_eff + X) * G + p1_eff * Gb_eff + Ra + dawn - exercise_glucose_uptake - F_R
+        dGdt = (-(p1_eff + X) * G + basal_production
+                + Ra + dawn - exercise_glucose_uptake - F_R)
 
         # --- dX/dt ---
         dXdt = -p.p2 * X + p3_eff * (I - self._reference_insulin_mU_L)
@@ -1022,7 +1101,7 @@ class BergmanPatientModel:
                     "insulin_elimination": float(p.n * I),
                     "insulin_action": float(dXdt),
                     "glucose_uptake": float((p1_eff + X) * G),
-                    "basal_production": float(p1_eff * Gb_eff),
+                    "basal_production": float(basal_production),
                     "renal_clearance": float(F_R),
                     "exercise_uptake": float(exercise_glucose_uptake),
                     "dawn_flux": float(dawn),

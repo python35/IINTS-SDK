@@ -76,7 +76,15 @@ def test_simulator_keeps_raw_and_sensor_validation_history_separate():
 
     results, _ = simulator.run_batch(duration_minutes=20)
 
-    assert results["glucose_actual_mgdl"].eq(120.0).all()
+    # The point of this test is that sensor noise (std 35 mg/dL) never leaks
+    # into the recorded true glucose. It used to assert an exactly constant
+    # 120.0, which only held because the Custom model had no endogenous
+    # glucose production: a patient receiving no insulin at all did not move.
+    # Since M1/M2 it does, slowly, so the assertion now bounds the drift far
+    # below anything sensor noise could produce.
+    actual = results["glucose_actual_mgdl"]
+    assert (actual - 120.0).abs().max() < 1.0, actual.tolist()
+    assert actual.is_monotonic_increasing, actual.tolist()
 
 
 def test_simulator_keeps_mechanistic_and_actual_glucose_equal():

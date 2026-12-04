@@ -41,6 +41,24 @@ from .eucys_results import (
     generate_eucys_results_bundle,
 )
 from .evidence_bundle import EVIDENCE_SCOPE, build_evidence_bundle
+from .glycemic_math import (
+    KOVATCHEV_ALPHA,
+    KOVATCHEV_BETA,
+    KOVATCHEV_GAMMA,
+    KOVATCHEV_ZERO_RISK_MGDL,
+    ar2_wold_forecast_std,
+    bartlett_effective_sample_size,
+    exact_foh_first_order_filter,
+    gaussian_crps,
+    glycemic_risk_indices,
+    glycemic_risk_rmse,
+    kovatchev_point_risk,
+    kovatchev_symmetrize,
+    project_ar2_schur_stable,
+    trapezoidal_time_in_bands,
+    van_loan_discretize_lti,
+    winkler_interval_score,
+)
 
 
 def _missing_reports_dependency(feature: str, exc: Exception) -> None:
@@ -139,4 +157,20 @@ __all__ = [
     "StudyRunSummary",
     "StudySummary",
     "write_baseline_comparison",
+    "KOVATCHEV_ALPHA",
+    "KOVATCHEV_BETA",
+    "KOVATCHEV_GAMMA",
+    "KOVATCHEV_ZERO_RISK_MGDL",
+    "ar2_wold_forecast_std",
+    "bartlett_effective_sample_size",
+    "exact_foh_first_order_filter",
+    "gaussian_crps",
+    "glycemic_risk_indices",
+    "glycemic_risk_rmse",
+    "kovatchev_point_risk",
+    "kovatchev_symmetrize",
+    "project_ar2_schur_stable",
+    "trapezoidal_time_in_bands",
+    "van_loan_discretize_lti",
+    "winkler_interval_score",
 ]

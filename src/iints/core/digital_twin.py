@@ -123,6 +123,7 @@ class DigitalTwinCalibrator:
             initial_glucose=init_bg,
             basal_insulin_rate=self.basal_insulin_rate_u_per_hour,
             hovorka_params=nominal,
+            max_glucose_rate_mgdl_per_min=12.0,
         )
         base_sensitivity_scale = float(nominal_model._basal_parameter_scale)
 
@@ -133,6 +134,7 @@ class DigitalTwinCalibrator:
                 basal_insulin_rate=self.basal_insulin_rate_u_per_hour,
                 hovorka_params=params,
                 insulin_sensitivity_scale=base_sensitivity_scale,
+                max_glucose_rate_mgdl_per_min=12.0,
             )
             sim_cgm = np.full_like(true_cgm, init_bg, dtype=float)
             sim_cgm[first_valid_idx] = model.get_current_glucose()
@@ -184,23 +186,33 @@ class DigitalTwinCalibrator:
             logger.info("Calibration successful!")
 
         # Create the final calibrated params
-        opt_x = res.x
+        opt_x = np.asarray(res.x, dtype=float)
+        try:
+            final_trace = simulate(opt_x)
+        except (PatientModelDomainError, RuntimeError):
+            # Fallback to lowest-sensitivity / highest-EGP safe corner within bounds
+            safe_x = np.array([bounds[0][1], bounds[1][0], 1.0], dtype=float)
+            opt_x = safe_x
+            final_trace = simulate(opt_x)
         final_params = params_from_scale(opt_x)
 
-        final_trace = simulate(opt_x)
-        nominal_trace = simulate(x0)
         calibration_rmse = float(
             np.sqrt(np.mean((final_trace[calibration_mask] - true_cgm[calibration_mask]) ** 2))
         )
         validation_rmse = float(
             np.sqrt(np.mean((final_trace[validation_mask] - true_cgm[validation_mask]) ** 2))
         )
-        nominal_calibration_rmse = float(
-            np.sqrt(np.mean((nominal_trace[calibration_mask] - true_cgm[calibration_mask]) ** 2))
-        )
-        nominal_validation_rmse = float(
-            np.sqrt(np.mean((nominal_trace[validation_mask] - true_cgm[validation_mask]) ** 2))
-        )
+        try:
+            nominal_trace = simulate(x0)
+            nominal_calibration_rmse = float(
+                np.sqrt(np.mean((nominal_trace[calibration_mask] - true_cgm[calibration_mask]) ** 2))
+            )
+            nominal_validation_rmse = float(
+                np.sqrt(np.mean((nominal_trace[validation_mask] - true_cgm[validation_mask]) ** 2))
+            )
+        except (PatientModelDomainError, RuntimeError):
+            nominal_calibration_rmse = float("inf")
+            nominal_validation_rmse = float("inf")
 
         # Local finite-difference sensitivity matrix. A high condition number
         # means different parameter combinations produce nearly identical CGM

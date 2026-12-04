@@ -70,7 +70,7 @@ def train_and_compare_all_models(
     te_split = partitioned.test
 
     # 1. Deterministic Baselines
-    pers = PersistencePredictor().fit(tr_X, tr_y)
+    pers = PersistencePredictor().fit(tr_X, tr_y, va_X, va_y)
     ridge = RidgeCGMPredictor().fit(tr_X, tr_y, va_X, va_y)
 
     evaluations: Dict[str, Dict[str, Any]] = {}
@@ -86,7 +86,14 @@ def train_and_compare_all_models(
             if va_X is not None
             else {}
         )
-        t_ev = evaluate_predictions(te_split, base_m.predict(te_split.X), model_id=base_m.model_id)
+        b_pt, b_lo, b_hi = base_m.predict_intervals(te_split.X, alpha=0.10)
+        t_ev = evaluate_predictions(
+            te_split,
+            b_pt,
+            model_id=base_m.model_id,
+            lower_90=b_lo if np.all(np.isfinite(b_lo)) else None,
+            upper_90=b_hi if np.all(np.isfinite(b_hi)) else None,
+        )
         evaluations[base_m.model_id] = t_ev
         registry.register(
             base_m,
@@ -199,10 +206,13 @@ def train_and_compare_all_models(
         )
 
         # Evaluate BOTH the validation-selected single checkpoint AND the K-seed mean prediction
+        m_pt, m_lo, m_hi = best_seed_model.predict_intervals(te_split.X, alpha=0.10)
         evaluations[canonical_id] = evaluate_predictions(
             te_split,
-            best_seed_model.predict(te_split.X),
+            m_pt,
             model_id=canonical_id,
+            lower_90=m_lo if np.all(np.isfinite(m_lo)) else None,
+            upper_90=m_hi if np.all(np.isfinite(m_hi)) else None,
         )
         ensemble_id = f"{canonical_id}-{len(cfg.seeds)}seed-mean"
         mean_pred_across_seeds = np.mean(np.vstack(seed_test_preds), axis=0)
@@ -233,12 +243,15 @@ def train_and_compare_all_models(
                 "candidate_model": c["candidate_model"],
                 "n_subjects": c["n_subjects"],
                 "mean_delta_mae": c["mean_delta_mae"],
+                "hodges_lehmann_delta": c["hodges_lehmann_delta"],
                 "ci95_delta_low": c["ci95_delta_low"],
                 "ci95_delta_high": c["ci95_delta_high"],
                 "median_delta_mae": c["median_delta_mae"],
                 "iqr_delta_mae": c["iqr_delta_mae"],
+                "rank_biserial_r": c["rank_biserial_r"],
                 "subjects_improved": c["subjects_improved"],
                 "wilcoxon_p_raw": c["wilcoxon_p_value"],
+                "exact_permutation_p_value": c["exact_permutation_p_value"],
             }
             for c in comp_map.values()
         ]

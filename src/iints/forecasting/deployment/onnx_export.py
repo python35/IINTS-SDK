@@ -23,7 +23,10 @@ import numpy as np
 
 from iints.forecasting.models.base import WindowForecaster
 from iints.forecasting.models.gru import TORCH_AVAILABLE, GRUGlucosePredictor, numpy_gru_forward
+from iints.forecasting.models.mini_tcn import MiniGlucoseTCNPredictor, numpy_mini_tcn_forward
 from iints.forecasting.models.persistence import PersistencePredictor
+from iints.forecasting.models.physio_tcn import CausalAttentionTCNPredictor, numpy_atcn_forward
+from iints.forecasting.models.quantile_tcn import QuantileCQRTCNPredictor, numpy_qctcn_quantiles_forward
 from iints.forecasting.models.ridge import RidgeCGMPredictor
 from iints.forecasting.models.tcn import TCNGlucosePredictor, numpy_causal_tcn_forward
 from iints.sdk2.reproducibility import sha256_file
@@ -62,6 +65,7 @@ class EdgeInferenceArtifact:
         *,
         onnx_path: Optional[Path] = None,
         prefer_ort: bool = True,
+        use_tensorrt_ep: bool = True,
     ) -> None:
         self.payload = bundle_payload
         self.model_id = str(bundle_payload["model_id"])
@@ -74,11 +78,26 @@ class EdgeInferenceArtifact:
         self.active_runtime = "numpy_edge_fp32"
 
         if prefer_ort and onnx_path is not None and onnx_path.exists() and ORT_AVAILABLE and ort is not None:
-            providers = [
-                p
-                for p in ("TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider")
-                if p in ort.get_available_providers()
-            ]
+            avail = ort.get_available_providers()
+            providers: list[Any] = []
+            if use_tensorrt_ep and "TensorrtExecutionProvider" in avail:
+                import tempfile
+
+                cache_dir = Path(tempfile.gettempdir()) / "iints_trt_ort_cache"
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                providers.append(
+                    (
+                        "TensorrtExecutionProvider",
+                        {
+                            "trt_fp16_enable": True,
+                            "trt_engine_cache_enable": True,
+                            "trt_engine_cache_path": str(cache_dir),
+                        },
+                    )
+                )
+            for ep in ("CUDAExecutionProvider", "CPUExecutionProvider"):
+                if ep in avail:
+                    providers.append(ep)
             self.ort_session = ort.InferenceSession(str(onnx_path), providers=providers or ["CPUExecutionProvider"])
             self.active_runtime = f"onnxruntime:{self.ort_session.get_providers()[0]}"
 
@@ -100,9 +119,42 @@ class EdgeInferenceArtifact:
             self._std = float(self._ckpt["scaler"]["std_mgdl"])
             self._step_scale = float(self._ckpt.get("step_scale", 5.0))
             self._dscale = float(self._ckpt["delta_scale"])
+        elif self.architecture == "atcn":
+            w = self._ckpt["weights"]
+            self._atcn_w = {k: np.asarray(v, dtype=np.float64) for k, v in w.items()}
+            dil = self._ckpt.get("dilations", [1, 3])
+            self._dilations = (int(dil[0]), int(dil[1]))
+            self._mean = float(self._ckpt["scaler"]["mean_mgdl"])
+            self._std = float(self._ckpt["scaler"]["std_mgdl"])
+            self._step_scale = float(self._ckpt.get("step_scale", 5.0))
+            self._dscale = float(self._ckpt["delta_scale"])
+        elif self.architecture == "qctcn":
+            w = self._ckpt["weights"]
+            self._qctcn_w = {k: np.asarray(v, dtype=np.float64) for k, v in w.items()}
+            dil = self._ckpt.get("dilations", [1, 3])
+            self._dilations = (int(dil[0]), int(dil[1]))
+            self._mean = float(self._ckpt["scaler"]["mean_mgdl"])
+            self._std = float(self._ckpt["scaler"]["std_mgdl"])
+            self._step_scale = float(self._ckpt.get("step_scale", 5.0))
+            self._dscale = float(self._ckpt["delta_scale"])
+        elif self.architecture == "mini_tcn":
+            w = self._ckpt["weights"]
+            self._mini_w = {k: np.asarray(v, dtype=np.float64) for k, v in w.items()}
+            dil = self._ckpt.get("dilations", [1, 3])
+            self._dilations = (int(dil[0]), int(dil[1]))
+            self._dw_sep = bool(self._ckpt.get("depthwise_separable", True))
+            self._horizons = [int(h) for h in self._ckpt.get("horizons_minutes", [15, 30, 60, 90])]
+            p_hor = int(self._ckpt.get("primary_horizon_minutes", 30))
+            self._p_idx = self._horizons.index(p_hor) if p_hor in self._horizons else 0
+            self._dscales = np.asarray(self._ckpt["delta_scales"], dtype=np.float64)
+            self._mean = float(self._ckpt["scaler"]["mean_mgdl"])
+            self._std = float(self._ckpt["scaler"]["std_mgdl"])
+            self._step_scale = float(self._ckpt.get("step_scale", 5.0))
         elif self.architecture == "ridge":
             self._mean = float(self._ckpt["scaler"]["mean_mgdl"])
             self._std = float(self._ckpt["scaler"]["std_mgdl"])
+            self._exo_mean = np.asarray(self._ckpt["exo_mean"], dtype=np.float64) if self._ckpt.get("exo_mean") is not None else None
+            self._exo_std = np.asarray(self._ckpt["exo_std"], dtype=np.float64) if self._ckpt.get("exo_std") is not None else None
             self._b0 = float(self._ckpt["intercept"])
             self._coef = np.asarray(self._ckpt["coef"], dtype=np.float64)
 
@@ -148,8 +200,14 @@ class EdgeInferenceArtifact:
         if self.architecture == "persistence":
             return np.asarray(x2[:, -1], dtype=np.float64).copy()
         if self.architecture == "ridge":
-            z = (x2 - self._mean) / self._std
-            return self._b0 + z @ self._coef
+            z_g = (x2 - self._mean) / self._std
+            if extra is not None:
+                exo_flat = extra.reshape(len(x2), -1)
+                if self._exo_mean is not None and self._exo_std is not None and len(self._exo_mean) == exo_flat.shape[1]:
+                    exo_flat = (exo_flat - self._exo_mean[None, :]) / self._exo_std[None, :]
+                z_all = np.concatenate([z_g, exo_flat], axis=1)
+                return self._b0 + z_all @ self._coef
+            return self._b0 + z_g @ self._coef
         if self.architecture == "gru":
             z = self._kinematic_features(x2, extra)
             d = numpy_gru_forward(
@@ -166,6 +224,78 @@ class EdgeInferenceArtifact:
             z = self._kinematic_features(x2, extra)
             d = numpy_causal_tcn_forward(z, self._tcn_w, dilations=self._dilations)
             return np.clip(x2[:, -1] + d * self._dscale, 20.0, 600.0)
+        if self.architecture == "atcn":
+            from iints.analysis.glycemic_math import KOVATCHEV_ALPHA, KOVATCHEV_BETA, KOVATCHEV_GAMMA
+
+            L = x2.shape[1]
+            z_abs = (x2 - self._mean) / self._std
+            z_v1 = np.zeros_like(x2)
+            if L > 1:
+                z_v1[:, 1:] = (x2[:, 1:] - x2[:, :-1]) / self._step_scale
+            z_v3 = np.zeros_like(x2)
+            if L > 3:
+                z_v3[:, 3:] = (x2[:, 3:] - x2[:, :-3]) / (3.0 * self._step_scale)
+            elif L > 1:
+                z_v3[:, 1:] = z_v1[:, 1:]
+            z_acc = np.zeros_like(x2)
+            if L > 2:
+                z_acc[:, 2:] = (x2[:, 2:] - 2.0 * x2[:, 1:-1] + x2[:, :-2]) / self._step_scale
+            z_kov = 0.5 * KOVATCHEV_GAMMA * (np.power(np.log(np.clip(x2, 20.0, 600.0)), KOVATCHEV_ALPHA) - KOVATCHEV_BETA)
+            feats = [z_abs[:, :, None], z_v1[:, :, None], z_v3[:, :, None], z_acc[:, :, None], z_kov[:, :, None]]
+            if extra is not None:
+                feats.append(extra)
+            d = numpy_atcn_forward(np.concatenate(feats, axis=2), self._atcn_w, dilations=self._dilations)
+            return np.clip(x2[:, -1] + d * self._dscale, 20.0, 600.0)
+        if self.architecture == "qctcn":
+            from iints.analysis.glycemic_math import KOVATCHEV_ALPHA, KOVATCHEV_BETA, KOVATCHEV_GAMMA
+
+            L = x2.shape[1]
+            z_abs = (x2 - self._mean) / self._std
+            z_v1 = np.zeros_like(x2)
+            if L > 1:
+                z_v1[:, 1:] = (x2[:, 1:] - x2[:, :-1]) / self._step_scale
+            z_v3 = np.zeros_like(x2)
+            if L > 3:
+                z_v3[:, 3:] = (x2[:, 3:] - x2[:, :-3]) / (3.0 * self._step_scale)
+            elif L > 1:
+                z_v3[:, 1:] = z_v1[:, 1:]
+            z_acc = np.zeros_like(x2)
+            if L > 2:
+                z_acc[:, 2:] = (x2[:, 2:] - 2.0 * x2[:, 1:-1] + x2[:, :-2]) / self._step_scale
+            z_kov = 0.5 * KOVATCHEV_GAMMA * (np.power(np.log(np.clip(x2, 20.0, 600.0)), KOVATCHEV_ALPHA) - KOVATCHEV_BETA)
+            feats = [z_abs[:, :, None], z_v1[:, :, None], z_v3[:, :, None], z_acc[:, :, None], z_kov[:, :, None]]
+            if extra is not None:
+                feats.append(extra)
+            qd = numpy_qctcn_quantiles_forward(np.concatenate(feats, axis=2), self._qctcn_w, dilations=self._dilations)
+            return np.clip(x2[:, -1] + qd[:, 3] * self._dscale, 20.0, 600.0)
+        if self.architecture == "mini_tcn":
+            from iints.analysis.glycemic_math import KOVATCHEV_ALPHA, KOVATCHEV_BETA, KOVATCHEV_GAMMA
+
+            L = x2.shape[1]
+            z_abs = (x2 - self._mean) / self._std
+            z_v1 = np.zeros_like(x2)
+            if L > 1:
+                z_v1[:, 1:] = (x2[:, 1:] - x2[:, :-1]) / self._step_scale
+            z_v3 = np.zeros_like(x2)
+            if L > 3:
+                z_v3[:, 3:] = (x2[:, 3:] - x2[:, :-3]) / (3.0 * self._step_scale)
+            elif L > 1:
+                z_v3[:, 1:] = z_v1[:, 1:]
+            z_acc = np.zeros_like(x2)
+            if L > 2:
+                z_acc[:, 2:] = (x2[:, 2:] - 2.0 * x2[:, 1:-1] + x2[:, :-2]) / self._step_scale
+            z_kov = 0.5 * KOVATCHEV_GAMMA * (np.power(np.log(np.clip(x2, 20.0, 600.0)), KOVATCHEV_ALPHA) - KOVATCHEV_BETA)
+            feats = [z_abs[:, :, None], z_v1[:, :, None], z_v3[:, :, None], z_acc[:, :, None], z_kov[:, :, None]]
+            if extra is not None:
+                feats.append(extra)
+            qd3 = numpy_mini_tcn_forward(
+                np.concatenate(feats, axis=2),
+                self._mini_w,
+                n_horizons=len(self._horizons),
+                dilations=self._dilations,
+                depthwise_separable=self._dw_sep,
+            )
+            return np.clip(x2[:, -1] + qd3[:, self._p_idx, 1] * float(self._dscales[self._p_idx]), 20.0, 600.0)
         raise ValueError(f"Unsupported edge architecture: {self.architecture}")
 
 
@@ -180,6 +310,7 @@ def export_model_for_edge(
     opset_version: int = 17,
     reference_windows: Optional[np.ndarray] = None,
     parity_tolerance_mgdl: float = 1e-2,
+    use_tensorrt_ep: bool = True,
 ) -> Dict[str, Any]:
     """Export `model` to `.iints_edge.json` (+ `.onnx` when PyTorch & ONNX are installed) and check parity."""
     out_root = Path(output_dir)
@@ -208,7 +339,20 @@ def export_model_for_edge(
 
     onnx_path: Optional[Path] = None
     onnx_status = "skipped_or_torch_unavailable"
-    if export_onnx and isinstance(model, (GRUGlucosePredictor, TCNGlucosePredictor)) and TORCH_AVAILABLE:
+    if (
+        export_onnx
+        and isinstance(
+            model,
+            (
+                GRUGlucosePredictor,
+                TCNGlucosePredictor,
+                CausalAttentionTCNPredictor,
+                QuantileCQRTCNPredictor,
+                MiniGlucoseTCNPredictor,
+            ),
+        )
+        and TORCH_AVAILABLE
+    ):
         import inspect
         import torch
 
@@ -238,7 +382,7 @@ def export_model_for_edge(
         except Exception as exc:  # pragma: no cover - depends on local onnxscript/onnx build
             onnx_status = f"onnx_export_skipped:{type(exc).__name__}:{exc}"
 
-    artifact = load_edge_artifact(bundle_path, onnx_path=onnx_path)
+    artifact = load_edge_artifact(bundle_path, onnx_path=onnx_path, use_tensorrt_ep=use_tensorrt_ep)
     ref_X = (
         np.asarray(reference_windows, dtype=np.float64)
         if reference_windows is not None
@@ -254,6 +398,7 @@ def export_model_for_edge(
         "onnx_path": onnx_path,
         "onnx_status": onnx_status,
         "active_runtime": artifact.active_runtime,
+        "artifact": artifact,
         "parity": parity,
     }
 
@@ -263,6 +408,7 @@ def load_edge_artifact(
     *,
     onnx_path: Optional[Union[str, Path]] = None,
     prefer_ort: bool = True,
+    use_tensorrt_ep: bool = True,
 ) -> EdgeInferenceArtifact:
     p = Path(bundle_path)
     payload = json.loads(p.read_text(encoding="utf-8"))
@@ -273,6 +419,7 @@ def load_edge_artifact(
         payload,
         onnx_path=resolved_onnx if resolved_onnx.exists() else None,
         prefer_ort=prefer_ort,
+        use_tensorrt_ep=use_tensorrt_ep,
     )
 
 

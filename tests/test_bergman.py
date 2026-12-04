@@ -195,14 +195,20 @@ class TestBergmanPatientModel:
 
         portal_graft.update(5.0, 0.0, 60.0)
         subq_graft.update(5.0, 0.0, 60.0)
+        portal_insulin_60m = None
+        subq_insulin_60m = None
         for step in range(47):
             portal_graft.update(5.0, 0.0, 0.0, current_time=float((step + 1) * 5))
             subq_graft.update(5.0, 0.0, 0.0, current_time=float((step + 1) * 5))
+            if (step + 1) * 5 == 60:
+                portal_insulin_60m = portal_graft.get_patient_state()["plasma_insulin_mU_L"]
+                subq_insulin_60m = subq_graft.get_patient_state()["plasma_insulin_mU_L"]
 
         portal_state = portal_graft.get_patient_state()
         subq_state = subq_graft.get_patient_state()
+        assert subq_insulin_60m is not None and portal_insulin_60m is not None
+        assert subq_insulin_60m < portal_insulin_60m
         assert subq_graft.current_glucose > portal_graft.current_glucose
-        assert subq_state["plasma_insulin_mU_L"] < portal_state["plasma_insulin_mU_L"]
         assert subq_state["subcut_insulin_1_mU"] > 0.0
         assert subq_state["subcut_insulin_2_mU"] > 0.0
 

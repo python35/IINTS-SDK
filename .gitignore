@@ -50,6 +50,8 @@ OhioT1DM-volledig/
 **/OhioT1DM-volledig/
 # CGMacros cohort (raw + standardized per-subject CGM data)
 data/cgmacros_cohort/
+# Official external validation datasets (e.g. AZT1D CC BY 4.0)
+data/external/
 
 # Coverage
 .coverage
@@ -101,7 +103,12 @@ venv/
 .venv_test/
 .venv-stress/
 .pytest_tmp/
+.pytest_tmp_short/
 .pytest_gate_tmp/
+
+# Embedded Rust crate build output
+deploy/mcu_nostd/target/
+deploy/mcu_nostd/**/target/
 
 # Documentation Build Output
 docssphinx/_build/

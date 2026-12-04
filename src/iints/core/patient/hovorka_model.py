@@ -154,7 +154,7 @@ class HovorkaPatientModel:
         max_glucose_rate_mgdl_per_min: float = 3.0,
         hovorka_params: Optional[HovorkaParameters] = None,
         insulin_sensitivity_scale: Optional[float] = None,
-        min_glucose_mgdl: float = 0.0,
+        min_glucose_mgdl: float = 20.0,
     ) -> None:
         values = {
             "basal_insulin_rate": float(basal_insulin_rate),
@@ -247,9 +247,18 @@ class HovorkaPatientModel:
         if not np.isfinite(self.min_glucose_mgdl) or self.min_glucose_mgdl < 0.0:
             raise ValueError("min_glucose_mgdl must be finite and non-negative")
 
-        self.params = hovorka_params if hovorka_params else HovorkaParameters(
-            t_max_G=1.0 / max(float(glucose_absorption_rate), 1e-6)
-        )
+        # R10: `glucose_absorption_rate` used to be dropped silently whenever a
+        # parameter object was supplied. An explicitly set `t_max_G` in that
+        # object still wins; otherwise the rate is applied on top of it, so a
+        # published parameter set keeps the caller's absorption setting.
+        import dataclasses as _dataclasses
+
+        _base = hovorka_params if hovorka_params else HovorkaParameters()
+        _default_t_max_G = HovorkaParameters.__dataclass_fields__["t_max_G"].default
+        if float(_base.t_max_G) == float(_default_t_max_G):
+            _base = _dataclasses.replace(
+                _base, t_max_G=1.0 / max(float(glucose_absorption_rate), 1e-6))
+        self.params = _base
         self._clinical_sensitivity_scale = values["insulin_sensitivity"] / 50.0
         basal_reference = (
             values["initial_glucose"]
@@ -328,10 +337,18 @@ class HovorkaPatientModel:
             extra_model_kwargs=model_kwargs or None,
         )
         if auto_carb_factor:
+            from dataclasses import replace as _replace
+
             ratio = calibrate_carb_factor(calibration)
-            model = calibration.build(carb_factor=ratio)
-        else:
-            model = calibration.build()
+            # R8: record the solved ratio in the calibration record, so that
+            # `calibration.build()` rebuilds this patient and not the one with
+            # the default carbohydrate ratio.
+            calibration = _replace(
+                calibration,
+                carb_factor=ratio,
+                model_kwargs=dict(calibration.model_kwargs, carb_factor=ratio),
+            )
+        model = calibration.build()
         model.calibration = calibration
         return model
 
@@ -417,9 +434,21 @@ class HovorkaPatientModel:
         return p.V_G_per_kg * p.body_weight_kg * 10.0
 
     def _insulin_tmax_minutes(self) -> float:
+        """Subcutaneous insulin transfer time in minutes.
+
+        Order of precedence: an explicit override, then an explicitly set
+        ``t_max_I``, then the insulin-type table. Before R9 the middle step was
+        missing, so ``t_max_I`` was dead: a published parameter set that sets
+        it silently ran at 55 minutes. The table still applies whenever
+        ``t_max_I`` is left at its default, so existing behaviour is unchanged.
+        """
         p = self.params
         if p.t_max_I_override is not None:
             return max(float(p.t_max_I_override), 1.0)
+        field = getattr(type(p), "__dataclass_fields__", {}).get("t_max_I")
+        default = getattr(field, "default", None) if field is not None else None
+        if default is not None and float(p.t_max_I) != float(default):
+            return max(float(p.t_max_I), 1.0)
         return {
             "fiasp": 35.0,
             "regular": 90.0,
@@ -847,6 +876,43 @@ class HovorkaPatientModel:
             record=record,
         )
         return record
+
+    def anchor_glucose(
+        self,
+        glucose_mgdl: float,
+        *,
+        rescale_slow_compartment: bool = True,
+    ) -> None:
+        """Set the simulated glucose to a measured value, consistently.
+
+        The accessible compartment ``Q1`` carries the reported glucose, but it
+        exchanges with the non-accessible compartment ``Q2`` through ``k_12``.
+        Overwriting ``Q1`` alone leaves ``Q2`` at a mass that no longer belongs
+        to the new glucose level; the imbalance flows back and the model drifts
+        toward the level it had before the anchor. In equilibrium the two
+        compartments hold a fixed ratio (0.394 at the shipped parameters), so
+        scaling ``Q2`` by the same factor preserves it and removes the drift.
+
+        Use this instead of writing ``ode_state[0]`` through :meth:`set_state`
+        whenever a measured glucose is injected into a running simulation:
+        replaying a CGM trace, re-anchoring a prediction window, or resuming
+        from a sensor reading.
+
+        Pass ``rescale_slow_compartment=False`` only to reproduce the earlier
+        behaviour on purpose. See ``docs/DEFECT_REGISTER_NL.md``, defect R11,
+        for the measurement that motivated this method.
+        """
+        value = float(glucose_mgdl)
+        if not np.isfinite(value) or value <= 0.0:
+            raise ValueError(
+                "anchor_glucose requires a finite, positive glucose value in mg/dL"
+            )
+        target_mass = value * self._glucose_volume_dl()
+        current_mass = float(self._state[0])
+        if rescale_slow_compartment and current_mass > 0.0:
+            self._state[1] = float(self._state[1]) * (target_mass / current_mass)
+        self._state[0] = target_mass
+        self.current_glucose = value
 
     def get_state(self) -> Dict[str, Any]:
         return {

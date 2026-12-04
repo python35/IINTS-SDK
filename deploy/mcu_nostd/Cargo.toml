@@ -1,0 +1,20 @@
+[package]
+name = "iints-mcu-glucose-int8"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Zero-dependency #![no_std] INT8 multi-horizon PK/PD glucose TCN (<2 KB ROM) for nRF52 / STM32 / ESP32-S3 pre-clinical research (clinical_use=false)."
+publish = false
+
+[lib]
+name = "iints_mcu_glucose_int8"
+path = "src/lib.rs"
+
+# Strictly zero runtime dependencies — compiles with Rust `core` alone on bare-metal MCUs.
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

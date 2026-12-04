@@ -14,6 +14,7 @@ Architecture:
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Literal, Optional, Tuple
 import numpy as np
 
@@ -138,7 +139,9 @@ def _train_numpy_tcn(
     m_s = {k: np.zeros_like(v) for k, v in params.items()}
     v_s = {k: np.zeros_like(v) for k, v in params.items()}
     beta1, beta2, eps = 0.9, 0.999, 1e-8
+    weight_decay = 1e-4
     step_num = 0
+    n_epochs = max(1, int(max_epochs))
 
     best_params = {k: v.copy() for k, v in params.items()}
     best_val = float("inf")
@@ -146,7 +149,10 @@ def _train_numpy_tcn(
     tr_hist: List[float] = []
     va_hist: List[float] = []
 
-    for _ in range(max(1, int(max_epochs))):
+    for ep in range(n_epochs):
+        eta_t = float(lr) * (
+            0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * ep / max(1, n_epochs - 1)))
+        )
         perm = rng.permutation(n_samples)
         ep_loss = 0.0
         for s in range(0, n_samples, max(1, int(batch_size))):
@@ -204,7 +210,8 @@ def _train_numpy_tcn(
                 v_s[k] = beta2 * v_s[k] + (1.0 - beta2) * (g_c ** 2)
                 mh = m_s[k] / (1.0 - beta1 ** step_num)
                 vh = v_s[k] / (1.0 - beta2 ** step_num)
-                params[k] -= lr * mh / (np.sqrt(vh) + eps)
+                wd = weight_decay * params[k] if params[k].ndim >= 2 else 0.0
+                params[k] -= eta_t * (mh / (np.sqrt(vh) + eps) + wd)
 
         tr_hist.append(float(ep_loss / max(1, n_samples)))
         if z_val is not None and last_val_mgdl is not None and y_val_mgdl is not None and len(z_val) > 0:
@@ -321,6 +328,12 @@ class TCNGlucosePredictor(WindowForecaster):
 
         self._input_length = int(arr_tr.shape[1])
         self._n_channels = 1 if arr_tr.ndim == 2 else int(arr_tr.shape[2])
+        # Automatically expand default (1, 2) dilations when lookback L exceeds receptive field 1 + 2*(K-1)*(d1+d2)
+        rf = 1 + 2 * (self.kernel_size - 1) * (self.dilations[0] + self.dilations[1])
+        if self.dilations == (1, 2) and self._input_length > rf:
+            needed = max(3, int(math.ceil((self._input_length - 1) / float(2 * max(1, self.kernel_size - 1)))))
+            d1 = max(1, int(math.ceil(needed / 3.0)))
+            self.dilations = (d1, max(2, needed - d1))
 
         g_channel = arr_tr[:, :, 0] if arr_tr.ndim == 3 else arr_tr
         self.scaler.fit(g_channel)
@@ -377,6 +390,11 @@ class TCNGlucosePredictor(WindowForecaster):
             self.weights = w
             self.train_loss_history = tr_h
             self.val_mae_history = va_h
+
+        if X_val is not None and y_v_mgdl is not None and len(y_v_mgdl) > 0:
+            self.calibrate_conformal(np.asarray(X_val, dtype=np.float64), y_v_mgdl, alpha=0.10)
+        else:
+            self.calibrate_conformal(arr_tr, y_tr, alpha=0.10)
         return self
 
     def _fit_torch(
@@ -427,7 +445,18 @@ class TCNGlucosePredictor(WindowForecaster):
                 torch.cuda.manual_seed_all(self.seed)
             net = _TorchTCN().to(dev)
 
-        opt = torch.optim.Adam(net.parameters(), lr=self.learning_rate)
+        all_params = [p for _, p in net.named_parameters()]
+        decay_p = [p for _, p in net.named_parameters() if p.ndim >= 2]
+        nodecay_p = [p for _, p in net.named_parameters() if p.ndim < 2]
+        foreach_flag = True if dev.type == "cuda" else None
+        opt = torch.optim.AdamW(
+            [{"params": decay_p, "weight_decay": 1e-4}, {"params": nodecay_p, "weight_decay": 0.0}],
+            lr=self.learning_rate,
+            foreach=foreach_flag,
+        )
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+            opt, T_max=max(1, self.max_epochs), eta_min=0.1 * self.learning_rate
+        )
         loss_fn = nn.SmoothL1Loss(beta=0.5)
 
         x_t = torch.tensor(z_tr, dtype=torch.float32, device=dev)
@@ -449,18 +478,23 @@ class TCNGlucosePredictor(WindowForecaster):
         try:
             for _ in range(max(1, self.max_epochs)):
                 net.train()
-                perm = rng.permutation(len(z_tr))
-                ep_loss = 0.0
-                for s in range(0, len(z_tr), max(1, self.batch_size)):
-                    idx = perm[s : s + self.batch_size]
-                    opt.zero_grad()
-                    pred = net(x_t[idx])
-                    loss = loss_fn(pred, y_t[idx])
+                perm_t = torch.as_tensor(rng.permutation(len(z_tr)), dtype=torch.long, device=dev)
+                x_shuf = x_t.index_select(0, perm_t)
+                y_shuf = y_t.index_select(0, perm_t)
+                ep_loss_t = torch.zeros((), dtype=torch.float32, device=dev)
+                bsz_step = max(1, self.batch_size)
+                for s in range(0, len(z_tr), bsz_step):
+                    xb = x_shuf[s : s + bsz_step]
+                    yb = y_shuf[s : s + bsz_step]
+                    opt.zero_grad(set_to_none=True)
+                    pred = net(xb)
+                    loss = loss_fn(pred, yb)
                     loss.backward()
-                    nn.utils.clip_grad_norm_(net.parameters(), 2.0)
+                    nn.utils.clip_grad_norm_(all_params, 2.0, foreach=foreach_flag)
                     opt.step()
-                    ep_loss += float(loss.item()) * len(idx)
-                self.train_loss_history.append(float(ep_loss / max(1, len(z_tr))))
+                    ep_loss_t = ep_loss_t + loss.detach() * xb.shape[0]
+                sched.step()
+                self.train_loss_history.append(float(ep_loss_t.item()) / max(1, len(z_tr)))
 
                 if xv_t is not None and lv_t is not None and yv_t is not None:
                     net.eval()
@@ -600,6 +634,7 @@ class TCNGlucosePredictor(WindowForecaster):
             "weights": {k: v.tolist() for k, v in self.weights.items()},
             "train_loss_history": self.train_loss_history,
             "val_mae_history": self.val_mae_history,
+            "conformal_state": self._serialize_conformal(),
         }
 
     @classmethod
@@ -621,4 +656,5 @@ class TCNGlucosePredictor(WindowForecaster):
         inst.weights = {k: np.asarray(v, dtype=np.float64) for k, v in payload["weights"].items()}
         inst.train_loss_history = [float(x) for x in payload.get("train_loss_history", [])]
         inst.val_mae_history = [float(x) for x in payload.get("val_mae_history", [])]
+        inst._restore_conformal(payload)
         return inst

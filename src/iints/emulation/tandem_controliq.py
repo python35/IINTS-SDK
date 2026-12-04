@@ -187,20 +187,32 @@ class TandemControlIQEmulator(LegacyEmulator):
             else self.behavior.target_glucose_day
         )
         
-        # Predict glucose
-        predicted_glucose_30min = glucose + self.state['velocity'] * 30
-        predicted_glucose_60min = glucose + self.state['velocity'] * 60
+        # Predict glucose (honoring optional external physics-gated predictor from Simulator)
+        raw_pred_30min = glucose + self.state['velocity'] * 30
+        ext_pred_30min = self.state.get('external_predicted_30min')
+        effective_velocity = self.state['velocity']
+        if ext_pred_30min is not None and np.isfinite(float(ext_pred_30min)):
+            predicted_glucose_30min = float(ext_pred_30min)
+            if abs(raw_pred_30min - predicted_glucose_30min) > 15.0:
+                effective_velocity = (predicted_glucose_30min - glucose) / 30.0
+                reasoning.append(
+                    f"External physics-gated +30m forecast used ({predicted_glucose_30min:.1f} vs raw {raw_pred_30min:.1f} mg/dL)"
+                )
+            predicted_glucose_60min = glucose + 2.0 * (predicted_glucose_30min - glucose)
+        else:
+            predicted_glucose_30min = raw_pred_30min
+            predicted_glucose_60min = glucose + self.state['velocity'] * 60
         
         # Check safety constraints first (from LegacyEmulator base class)
         should_suspend_base, suspend_reasons_base, safety_adjustment_factor_base = self._check_safety_constraints(
-            glucose, self.state['velocity'], insulin_on_board, carbs, current_time
+            glucose, effective_velocity, insulin_on_board, carbs, current_time
         )
         reasoning.extend(suspend_reasons_base)
         
         # --- Tandem Control-IQ Specific Logic ---
 
         # 1. PLGS: Predictive Low Glucose Suspend
-        if predicted_glucose_30min < self.behavior.low_limit and self.state['velocity'] < 0: # Only suspend if falling
+        if predicted_glucose_30min < self.behavior.low_limit and effective_velocity < 0: # Only suspend if falling
             action = 'suspend_insulin'
             insulin_delivered = 0.0
             safety_overrides.append(
@@ -227,7 +239,7 @@ class TandemControlIQEmulator(LegacyEmulator):
                                               min(pid.integral_limit, 
                                                   self.state['integral_term']))
             
-            derivative_term = self.state['velocity']
+            derivative_term = effective_velocity
             
             pid_insulin_correction = (
                 pid.kp * error + 
@@ -253,14 +265,12 @@ class TandemControlIQEmulator(LegacyEmulator):
                 )
             
             # --- Combine and apply internal limits ---
-            total_calculated_insulin = max(0, (pid_insulin_correction + meal_bolus) * phgs_multiplier)
-            
-            # Apply individual safety adjustment factor from _check_safety_constraints (base class)
-            insulin_delivered = total_calculated_insulin * safety_adjustment_factor_base
-            
-            # Control-IQ has max delivery limit per hour; scale to this decision interval.
+            # max_delivery (3.0 U/hr) caps automatic PID/PHGS delivery; meal boluses use safety.max_bolus (15.0 U)
             max_per_interval = self.behavior.max_delivery * (time_step_minutes / 60.0)
-            insulin_delivered = min(insulin_delivered, max_per_interval)
+            auto_insulin = max(0.0, pid_insulin_correction * phgs_multiplier) * safety_adjustment_factor_base
+            auto_insulin = min(auto_insulin, max_per_interval)
+            meal_insulin = min(max(0.0, meal_bolus), safety.max_bolus)
+            insulin_delivered = min(auto_insulin + meal_insulin, safety.max_bolus)
             
             if insulin_delivered > 0:
                 if meal_bolus > 0:

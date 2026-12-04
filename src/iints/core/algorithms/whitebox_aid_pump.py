@@ -86,6 +86,29 @@ ControlLawType = Literal[
 ]
 
 
+def _finite_float(
+    raw: Any,
+    fallback: float,
+    *,
+    lo: Optional[float] = None,
+    hi: Optional[float] = None,
+) -> float:
+    """Safely extract a finite float without falling into Python's `float('nan') or fallback` trap."""
+    val = fallback
+    if raw is not None:
+        try:
+            fv = float(raw)
+            if math.isfinite(fv):
+                val = fv
+        except (TypeError, ValueError):
+            pass
+    if lo is not None and val < lo:
+        val = lo
+    if hi is not None and val > hi:
+        val = hi
+    return val
+
+
 AID_PUMP_FORMULAS: tuple[FormulaSpec, ...] = (
     FormulaSpec(
         formula_id="P01_BIEXPONENTIAL_INSULIN_PK_KERNEL",
@@ -532,6 +555,7 @@ class WhiteBoxPumpStateEstimator:
         self.adaptive_tdd_units: float = max(10.0, 2.0 * 24.0 * max(0.3, self.basal_rate_u_hr))
         self.last_delivered_units: float = 0.0
         self.last_announced_carbs: float = 0.0
+        self.last_valid_cgm_mgdl: float = self.target_glucose
 
     def state_space_matrices(self, dt: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Return discrete-time $(A, B_u, B_d, C)$ for sample interval `dt` (minutes)."""
@@ -625,17 +649,28 @@ class WhiteBoxPumpStateEstimator:
     def observe(self, data: AlgorithmInput) -> PumpObserverSnapshot:
         """Assimilate a new CGM sample and update the observable-only pump state."""
 
-        dt = max(0.5, float(data.time_step or 5.0))
-        if data.isf is not None and float(data.isf) > 0:
+        dt = _finite_float(data.time_step, 5.0, lo=0.5, hi=60.0)
+        if data.isf is not None and math.isfinite(float(data.isf)) and float(data.isf) > 0:
             self.isf = float(data.isf)
-        if data.icr is not None and float(data.icr) > 0:
+        if data.icr is not None and math.isfinite(float(data.icr)) and float(data.icr) > 0:
             self.icr = float(data.icr)
-        if data.basal_rate_u_per_hr is not None and float(data.basal_rate_u_per_hr) >= 0:
+        if data.basal_rate_u_per_hr is not None and math.isfinite(float(data.basal_rate_u_per_hr)) and float(data.basal_rate_u_per_hr) >= 0:
             self.basal_rate_u_hr = float(data.basal_rate_u_per_hr)
-        if data.dia_minutes is not None and float(data.dia_minutes) >= 120.0:
+        if data.dia_minutes is not None and math.isfinite(float(data.dia_minutes)) and float(data.dia_minutes) >= 120.0:
             self.dia_minutes = float(data.dia_minutes)
 
-        cgm = float(data.current_glucose)
+        raw_cgm = data.current_glucose
+        cgm_valid = False
+        if raw_cgm is not None:
+            try:
+                fcgm = float(raw_cgm)
+                if math.isfinite(fcgm) and 20.0 <= fcgm <= 600.0:
+                    cgm_valid = True
+                    self.last_valid_cgm_mgdl = fcgm
+            except (TypeError, ValueError):
+                pass
+        cgm = self.last_valid_cgm_mgdl
+
         if not self.initialized:
             self.x_hat = np.array([cgm - self.target_glucose, 0.0, 0.0], dtype=float)
             self.i_sc_u_hr = self.basal_rate_u_hr
@@ -645,10 +680,10 @@ class WhiteBoxPumpStateEstimator:
         else:
             self.elapsed_minutes += dt
 
-        if float(data.carb_intake or 0.0) > 0.0:
-            carbs_g = float(data.carb_intake)
-            self.carb_history.append([self.elapsed_minutes, carbs_g, carbs_g])
-            self.last_announced_carbs = carbs_g
+        carbs_in = _finite_float(data.carb_intake, 0.0, lo=0.0, hi=500.0)
+        if carbs_in > 0.0:
+            self.carb_history.append([self.elapsed_minutes, carbs_in, carbs_in])
+            self.last_announced_carbs = carbs_in
         else:
             self.last_announced_carbs = 0.0
 
@@ -657,16 +692,29 @@ class WhiteBoxPumpStateEstimator:
         prev_excess_u = self.last_delivered_units - basal_step_u
         x_pred = a_mat @ self.x_hat + b_u * prev_excess_u + b_d * self.last_announced_carbs
 
-        y_meas = cgm - self.target_glucose
-        innovation = float(y_meas - float(c_vec @ x_pred))
-        kalman_gain = np.array([0.68, 0.16 / max(1.0, dt / 5.0), -0.03], dtype=float)
-        self.x_hat = x_pred + kalman_gain * innovation
+        if cgm_valid:
+            y_meas = cgm - self.target_glucose
+            innovation = float(y_meas - float(c_vec @ x_pred))
+            kalman_gain = np.array([0.68, 0.16 / max(1.0, dt / 5.0), -0.03], dtype=float)
+            self.x_hat = x_pred + kalman_gain * innovation
+        else:
+            innovation = 0.0
+            self.x_hat = x_pred
+            cgm = float(np.clip(self.x_hat[0] + self.target_glucose, 20.0, 600.0))
+            self.last_valid_cgm_mgdl = cgm
 
         if data.glucose_trend_mgdl_min is not None:
-            self.x_hat[1] = 0.65 * float(self.x_hat[1]) + 0.35 * float(data.glucose_trend_mgdl_min)
+            try:
+                ftrend = float(data.glucose_trend_mgdl_min)
+                if math.isfinite(ftrend):
+                    ftrend = max(-25.0, min(25.0, ftrend))
+                    self.x_hat[1] = 0.65 * float(self.x_hat[1]) + 0.35 * ftrend
+            except (TypeError, ValueError):
+                pass
 
         calc_iob, excess_iob, excess_act = self.compute_iob_and_activity(0.0)
-        effective_iob = max(calc_iob, float(data.insulin_on_board or 0.0))
+        ext_iob = _finite_float(data.insulin_on_board, 0.0, lo=0.0, hi=80.0)
+        effective_iob = max(calc_iob, ext_iob)
         if effective_iob > calc_iob and calc_iob < 1e-6:
             excess_iob = effective_iob
             excess_act = effective_iob / self.dia_minutes
@@ -715,7 +763,8 @@ class WhiteBoxPumpStateEstimator:
                 updated_carbs.append([t_meal, rem_g, init_g])
                 remaining_carbs_total += rem_g
         self.carb_history = updated_carbs
-        effective_cob = max(remaining_carbs_total, float(data.carbs_on_board or 0.0))
+        ext_cob = _finite_float(data.carbs_on_board, 0.0, lo=0.0, hi=500.0)
+        effective_cob = max(remaining_carbs_total, ext_cob)
 
         # Unannounced Meal (UAM) detection when residual or velocity is positive without COB
         uam_detected = bool(
@@ -799,16 +848,182 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         "max_bolus_u_per_step": 6.0,
         "max_total_u_per_step": 8.0,
         "iob_ceiling_units": 5.5,
+        # Optional Causal IINTS v2/v3 (`3,196 B` INT8) Physics-Gated Guard (observable-only)
+        "preset": None,
+        "v2_guard_enabled": False,
+        "v2_gate_mode": "v2",
+        "v2_min_rho": 0.40,
+        "v2_use_basal_prior": True,
+        "v2_online_adaptation": True,
+        "post_pisa_quarantine_steps": 7,
+        "guard_c_pareto_iob_adaptive": False,
+        "evolved_regime_fusion": False,
+        "pediatric_basal_scaling": False,
+        "enable_fpu_dual_wave": True,
+        "custom_arbitration_fn": None,
+        "clinical_use": False,
+        "medical_device": False,
     }
 
+    RESEARCH_PRESETS: Dict[str, Dict[str, Any]] = {
+        "legacy_v1": {
+            "control_law": "unified",
+            "v2_guard_enabled": False,
+            "v2_gate_mode": "v2",
+            "v2_online_adaptation": False,
+            "guard_c_pareto_iob_adaptive": False,
+            "evolved_regime_fusion": False,
+            "pediatric_basal_scaling": False,
+            "enable_fpu_dual_wave": False,
+        },
+        "guarded_v2": {
+            "control_law": "unified",
+            "v2_guard_enabled": True,
+            "v2_gate_mode": "v2",
+            "v2_min_rho": 0.40,
+            "v2_use_basal_prior": True,
+            "v2_online_adaptation": False,
+            "guard_c_pareto_iob_adaptive": True,
+            "evolved_regime_fusion": False,
+            "pediatric_basal_scaling": False,
+            "enable_fpu_dual_wave": True,
+        },
+        "nextgen_v3": {
+            "control_law": "unified",
+            "v2_guard_enabled": True,
+            "v2_gate_mode": "evolved_v3",
+            "v2_min_rho": 0.40,
+            "v2_use_basal_prior": True,
+            "v2_online_adaptation": False,
+            "guard_c_pareto_iob_adaptive": True,
+            "evolved_regime_fusion": True,
+            "pediatric_basal_scaling": True,
+            "enable_fpu_dual_wave": True,
+        },
+        "nextgen_v3_pediatric": {
+            "control_law": "unified",
+            "basal_rate_u_per_hr": 0.40,
+            "isf": 95.0,
+            "icr": 18.0,
+            "body_weight_kg": 30.0,
+            "v2_guard_enabled": True,
+            "v2_gate_mode": "evolved_v3",
+            "v2_min_rho": 0.15,
+            "v2_use_basal_prior": True,
+            "v2_online_adaptation": False,
+            "guard_c_pareto_iob_adaptive": True,
+            "evolved_regime_fusion": True,
+            "pediatric_basal_scaling": True,
+            "enable_fpu_dual_wave": True,
+        },
+        "nextgen_v3_online": {
+            "control_law": "unified",
+            "v2_guard_enabled": True,
+            "v2_gate_mode": "evolved_v3",
+            "v2_min_rho": 0.40,
+            "v2_use_basal_prior": True,
+            "v2_online_adaptation": True,
+            "guard_c_pareto_iob_adaptive": True,
+            "evolved_regime_fusion": True,
+            "pediatric_basal_scaling": True,
+            "enable_fpu_dual_wave": True,
+        },
+    }
+
+    PRESET_ALIASES: Dict[str, str] = {
+        "baseline_v1": "legacy_v1",
+        "v1": "legacy_v1",
+        "v2": "guarded_v2",
+        "v3": "nextgen_v3",
+        "nextgen": "nextgen_v3",
+        "pediatric_v3": "nextgen_v3_pediatric",
+    }
+
+    @classmethod
+    def list_presets(cls) -> Tuple[str, ...]:
+        """Return canonical research preset names (`clinical_use=False`, `medical_device=False`)."""
+        return tuple(cls.RESEARCH_PRESETS.keys())
+
+    @classmethod
+    def _resolve_preset_name(cls, preset: str) -> str:
+        raw = str(preset).strip().lower()
+        canonical = cls.PRESET_ALIASES.get(raw, raw)
+        if canonical not in cls.RESEARCH_PRESETS:
+            valid = ", ".join(repr(k) for k in cls.RESEARCH_PRESETS)
+            raise ValueError(f"Unknown WhiteBoxAIDPumpAlgorithm preset {preset!r}. Choose from: {valid}.")
+        return canonical
+
+    @classmethod
+    def get_preset_settings(
+        cls,
+        preset: str = "nextgen_v3",
+        overrides: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Build a complete research settings dict from a named preset plus optional caller overrides."""
+        canonical = cls._resolve_preset_name(preset)
+        caller = {**(overrides or {}), **kwargs}
+        caller.pop("preset", None)
+        merged = {
+            **cls.DEFAULT_SETTINGS,
+            **cls.RESEARCH_PRESETS[canonical],
+            **caller,
+            "preset": canonical,
+            "clinical_use": False,
+            "medical_device": False,
+        }
+        return merged
+
+    @classmethod
+    def from_preset(
+        cls,
+        preset: str = "nextgen_v3",
+        overrides: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> "WhiteBoxAIDPumpAlgorithm":
+        """Instantiate `WhiteBoxAIDPumpAlgorithm` from a validated in-silico research preset.
+
+        Available presets (`clinical_use=False`, `medical_device=False`):
+        - ``"legacy_v1"``: Canonical 6-law unified baseline (`DEFAULT_SETTINGS`, guards off).
+        - ``"guarded_v2"``: Generation `v2` (`3,196 B` INT8) Physics-Gated Guard + Pareto Guard C.
+        - ``"nextgen_v3"``: Validated flagship v3 stack (Pediatric Basal/ISF Scaling + AlphaEvolve
+          Regime-Fusion + `evolved_v3` first-step PISA onset gate + Warsaw-Hovorka FPU Dual-Wave).
+        - ``"nextgen_v3_pediatric"``: ``"nextgen_v3"`` pre-populated with pediatric reference profile
+          (`basal=0.40 U/hr`, `ISF=95`, `ICR=18`, `W=30 kg`, `v2_min_rho=0.15`).
+        - ``"nextgen_v3_online"``: ``"nextgen_v3"`` with fault-quarantined online `1,232 B` head + CQR adaptation.
+        """
+        cfg = cls.get_preset_settings(preset, overrides=overrides, **kwargs)
+        return cls(cfg)
+
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
-        merged = {**self.DEFAULT_SETTINGS, **(settings or {})}
+        raw_settings = dict(settings or {})
+        preset_key = raw_settings.get("preset")
+        if preset_key is not None:
+            canonical_preset = self._resolve_preset_name(str(preset_key))
+            explicit_overrides = {k: v for k, v in raw_settings.items() if k != "preset"}
+            merged = {
+                **self.DEFAULT_SETTINGS,
+                **self.RESEARCH_PRESETS[canonical_preset],
+                **explicit_overrides,
+                "preset": canonical_preset,
+                "clinical_use": False,
+                "medical_device": False,
+            }
+        else:
+            merged = {
+                **self.DEFAULT_SETTINGS,
+                **raw_settings,
+                "clinical_use": False,
+                "medical_device": False,
+            }
         super().__init__(merged)
+        self.active_preset: Optional[str] = merged.get("preset")
         self.control_law: ControlLawType = str(merged.get("control_law", "unified"))  # type: ignore[assignment]
+        preset_suffix = f" | preset={self.active_preset}" if self.active_preset else ""
         self.set_algorithm_metadata(
             AlgorithmMetadata(
-                name="White-Box AID Pump (Unified)",
-                version="1.1.0",
+                name=f"White-Box AID Pump (Unified{preset_suffix})",
+                version="1.3.0" if self.active_preset and "v3" in self.active_preset else "1.1.0",
                 author="IINTS-AF Mathematical Control Lab",
                 paper_reference=(
                     "Steil 2006; Kovatchev 1997/Breton 2020; Gondhalekar 2016; "
@@ -839,6 +1054,44 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         self.last_auto_correction_time_min: float = -1e6
         bionic = body_weight_autonomous_profile(float(self.settings["body_weight_kg"]))
         self.bionic_adaptive_basal_u_hr: float = float(bionic["basal_rate_u_per_hr"])
+        self._v2_bridge: Optional[Any] = None
+        self._v2_obs_ring: List[List[float]] = []
+        self._v2_timed_obs_buf: List[Tuple[float, List[float]]] = []
+        self._v2_last_knot_min: float = -1e9
+        self._prev_cgm_mgdl: Optional[float] = None
+        self._post_pisa_steps_left: int = 0
+        self._post_pisa_minutes_left: float = 0.0
+        self._fpu_delayed_bolus_pool_u: float = 0.0
+        self._fpu_tau_min: float = 150.0
+        if bool(self.settings.get("v2_guard_enabled", False)):
+            self._ensure_v2_bridge()
+
+    def _pediatric_scale_factor(self) -> float:
+        """Homothetic pediatric dose/gain scale `rho_ped in [0.12, 1.0]` (`1.0` for adults or when disabled)."""
+        if not bool(self.settings.get("pediatric_basal_scaling", False)):
+            return 1.0
+        s_basal = max(0.05, self.observer.basal_rate_u_hr) / 0.85
+        s_isf = 48.0 / max(15.0, self.observer.isf)
+        return float(np.clip(min(s_basal, math.sqrt(s_basal * s_isf)), 0.12, 1.0))
+
+    def _effective_iob_ceiling(self) -> float:
+        return float(self.settings["iob_ceiling_units"]) * self._pediatric_scale_factor()
+
+    def _ensure_v2_bridge(self) -> Any:
+        if self._v2_bridge is None:
+            from iints.forecasting.sdk_bridge import SimulatorV2PredictorBridge
+
+            cfg_rho = float(self.settings.get("v2_min_rho", 0.40))
+            if bool(self.settings.get("pediatric_basal_scaling", False)) and self.observer.basal_rate_u_hr < 0.55:
+                cfg_rho = min(cfg_rho, 0.15)
+            gate_mode = str(self.settings.get("v2_gate_mode", "v2"))
+            self._v2_bridge = SimulatorV2PredictorBridge(
+                online_adaptation=bool(self.settings.get("v2_online_adaptation", True)),
+                gate_mode=gate_mode,
+                min_rho=cfg_rho,
+                use_basal_tdd_prior=bool(self.settings.get("v2_use_basal_prior", True)),
+            )
+        return self._v2_bridge
 
     def reset(self) -> None:
         super().reset()
@@ -851,8 +1104,9 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
     ) -> Dict[str, float]:
         """Law 1: Steil et al. PID with Two-Compartment Pharmacokinetic Insulin Feedback (Medtronic 670G/780G)."""
 
+        rho_ped = self._pediatric_scale_factor()
         target = float(self.settings["target_glucose"])
-        kp = float(self.settings["kp_u_hr_per_mgdl"])
+        kp = float(self.settings["kp_u_hr_per_mgdl"]) * rho_ped
         ti = max(30.0, float(self.settings["ti_minutes"]))
         td = max(0.0, float(self.settings["td_minutes"]))
         gamma_1 = max(0.0, float(self.settings["gamma_sc"]))
@@ -886,7 +1140,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
             - gamma_2 * snap.plasma_insulin_norm_u_hr
         )
         max_rate_u_hr = float(self.settings["max_basal_multiplier"]) * max(
-            0.4, self.observer.basal_rate_u_hr
+            0.4 * rho_ped, self.observer.basal_rate_u_hr
         )
         clamped_rate_u_hr = max(0.0, min(u_ifb_u_hr, max_rate_u_hr))
         basal_step_u = (clamped_rate_u_hr / 60.0) * dt
@@ -894,7 +1148,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         # 780G SmartGuard style every-5-min auto-correction pulse when basal is saturated
         auto_corr_u = 0.0
         auto_thresh = float(self.settings["auto_correction_threshold_mgdl"])
-        iob_ceiling = float(self.settings["iob_ceiling_units"])
+        iob_ceiling = self._effective_iob_ceiling()
         if (
             snap.filtered_glucose_mgdl >= auto_thresh
             and snap.glucose_velocity_mgdl_min >= -0.3
@@ -902,7 +1156,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         ):
             raw_deficit = (snap.filtered_glucose_mgdl - target) / self.observer.isf - snap.excess_iob_units
             if raw_deficit > 0.0:
-                auto_corr_u = min(0.35 * raw_deficit, 0.8)
+                auto_corr_u = min(0.35 * raw_deficit, 0.8 * rho_ped)
 
         return {
             "basal_units": basal_step_u,
@@ -995,9 +1249,10 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         )
         insulin_req_u = (effective_future_g - target) / isf
 
+        rho_ped = self._pediatric_scale_factor()
         scheduled_basal_u_hr = self.observer.basal_rate_u_hr
         tbr_u_hr = (scheduled_basal_u_hr + (insulin_req_u / 1.5)) * brake_phi
-        max_rate_u_hr = float(self.settings["max_basal_multiplier"]) * max(0.4, scheduled_basal_u_hr)
+        max_rate_u_hr = float(self.settings["max_basal_multiplier"]) * max(0.4 * rho_ped, scheduled_basal_u_hr)
         clamped_tbr_u_hr = max(0.0, min(tbr_u_hr, max_rate_u_hr))
         basal_step_u = (clamped_tbr_u_hr / 60.0) * dt
 
@@ -1008,7 +1263,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         if (
             g_pred_30 >= float(self.settings["auto_correction_threshold_mgdl"])
             and g_min_guard >= float(self.settings["hypo_guard_threshold_mgdl"])
-            and snap.iob_units < float(self.settings["iob_ceiling_units"])
+            and snap.iob_units < self._effective_iob_ceiling()
             and cooldown_elapsed
         ):
             net_corr_req = (
@@ -1018,7 +1273,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
             if net_corr_req > 0.0:
                 auto_corr_u = min(
                     float(self.settings["auto_correction_factor"]) * net_corr_req * (dt / 30.0),
-                    1.2,
+                    1.2 * rho_ped,
                 )
 
         return {
@@ -1053,7 +1308,8 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         q_low = float(self.settings["q_low"])
         q_high = float(self.settings["q_high"])
         q_target = float(self.settings["q_target"])
-        r_base = float(self.settings["r_insulin"])
+        rho_ped = self._pediatric_scale_factor()
+        r_base = float(self.settings["r_insulin"]) / (rho_ped * rho_ped)
         kappa_v = float(self.settings["velocity_penalty_kappa"])
 
         saved_isf = self.observer.isf
@@ -1066,8 +1322,8 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
 
         basal_step_u = (self.observer.basal_rate_u_hr / 60.0) * dt
         max_step_u = min(
-            float(self.settings["max_total_u_per_step"]),
-            max(0.4, float(self.settings["max_basal_multiplier"]) * basal_step_u + 0.6),
+            float(self.settings["max_total_u_per_step"]) * rho_ped,
+            max(0.4 * rho_ped, float(self.settings["max_basal_multiplier"]) * basal_step_u + 0.6 * rho_ped),
         )
         min_du = -basal_step_u
         max_du = max(0.0, max_step_u - basal_step_u)
@@ -1147,10 +1403,11 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
 
         # When SMB is triggered (positive insulin_req and safe ZT/guard), oref1 doses an SMB
         # capped at min(insulin_req / 2, max_smb_u) and sets a low/zero temporary basal (ZT guard)
+        rho_ped = self._pediatric_scale_factor()
         if (
-            insulin_req_u > 0.05
+            insulin_req_u > 0.05 * rho_ped
             and g_min_guard >= float(self.settings["hypo_guard_threshold_mgdl"])
-            and snap.iob_units < float(self.settings["iob_ceiling_units"])
+            and snap.iob_units < self._effective_iob_ceiling()
         ):
             smb_u = min(0.5 * insulin_req_u, max_smb_u)
             # Zero-temp / reduced basal pairing during active SMB
@@ -1158,7 +1415,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         else:
             smb_u = 0.0
             tbr_u_hr = max(0.0, scheduled_basal_u_hr + (insulin_req_u / 1.5))
-            max_rate_u_hr = float(self.settings["max_basal_multiplier"]) * max(0.4, scheduled_basal_u_hr)
+            max_rate_u_hr = float(self.settings["max_basal_multiplier"]) * max(0.4 * rho_ped, scheduled_basal_u_hr)
             basal_u = (min(tbr_u_hr, max_rate_u_hr) / 60.0) * dt
 
         return {
@@ -1206,7 +1463,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
 
     def predict_insulin(self, data: AlgorithmInput) -> Dict[str, Any]:
         self.why_log = []
-        dt = max(0.5, float(data.time_step or 5.0))
+        dt = _finite_float(data.time_step, 5.0, lo=0.5, hi=60.0)
         snap = self.observer.observe(data)
 
         pid_res = self._compute_pid_ifb_law(snap, dt)
@@ -1220,22 +1477,56 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
         )
         bionic_res = self._compute_bionic_autonomous_law(snap, dt)
 
-        # Announced meal bolus with IOB headroom and falling-trend attenuation
+        rho_ped = self._pediatric_scale_factor()
+
+        # Announced meal bolus with optional Warsaw-Hovorka Dual-Wave (FPU) split & falling-trend guard
         meal_bolus_u = 0.0
-        if float(data.carb_intake or 0.0) > 0.0:
-            raw_meal_u = float(data.carb_intake) / self.observer.icr
+        carbs_in = _finite_float(data.carb_intake, 0.0, lo=0.0, hi=500.0)
+        prot_in = _finite_float(getattr(data, "protein_intake", 0.0), 0.0, lo=0.0, hi=300.0)
+        fat_in = _finite_float(getattr(data, "fat_intake", 0.0), 0.0, lo=0.0, hi=300.0)
+        fpu_active = bool(self.settings.get("enable_fpu_dual_wave", True)) and (prot_in > 0.0 or fat_in > 0.0)
+
+        if carbs_in > 0.0 or fpu_active:
+            raw_meal_u = carbs_in / self.observer.icr
             if snap.filtered_glucose_mgdl < float(self.settings["target_glucose"]):
                 reverse_corr = (
                     float(self.settings["target_glucose"]) - snap.filtered_glucose_mgdl
                 ) / self.observer.isf
                 raw_meal_u = max(0.0, raw_meal_u - reverse_corr)
-            meal_bolus_u = min(raw_meal_u, float(self.settings["max_bolus_u_per_step"]))
+            if fpu_active:
+                alpha_fast = float(np.clip(1.0 / (1.0 + 0.014 * fat_in + 0.005 * prot_in), 0.48, 1.0))
+                fpu_carb_equiv_g = 0.065 * (4.0 * prot_in + 9.0 * fat_in)
+                fpu_extra_u = fpu_carb_equiv_g / self.observer.icr
+                upfront_u = alpha_fast * raw_meal_u
+                self._fpu_delayed_bolus_pool_u += (1.0 - alpha_fast) * raw_meal_u + fpu_extra_u
+                self._fpu_tau_min = float(np.clip(110.0 + 1.1 * fat_in + 0.4 * prot_in, 110.0, 210.0))
+            else:
+                upfront_u = raw_meal_u
+            meal_bolus_u = min(upfront_u, float(self.settings["max_bolus_u_per_step"]) * rho_ped)
             self._log_reason(
                 "White-box meal feedforward bolus calculated",
                 "meal_response",
                 meal_bolus_u,
-                f"Carbs {float(data.carb_intake):.0f}g / ICR {self.observer.icr:.1f} g/U.",
+                f"Carbs {carbs_in:.0f}g (P={prot_in:.0f}g, F={fat_in:.0f}g) / ICR {self.observer.icr:.1f} g/U.",
             )
+
+        # Release closed-loop guarded extended FPU micro-wave when pool is active
+        if self._fpu_delayed_bolus_pool_u > 1e-4:
+            rel_frac = 1.0 - math.exp(-dt / max(30.0, self._fpu_tau_min))
+            cand_ext_u = self._fpu_delayed_bolus_pool_u * rel_frac
+            self._fpu_delayed_bolus_pool_u = max(0.0, self._fpu_delayed_bolus_pool_u - cand_ext_u)
+            if (
+                snap.cgm_glucose_mgdl >= float(self.settings["target_glucose"]) - 8.0
+                and snap.glucose_velocity_mgdl_min >= -0.35
+                and float(traj_res["g_min_guard_mgdl"]) >= float(self.settings["hypo_guard_threshold_mgdl"])
+            ):
+                meal_bolus_u = min(
+                    float(self.settings["max_bolus_u_per_step"]) * rho_ped,
+                    meal_bolus_u + cand_ext_u,
+                )
+            elif snap.cgm_glucose_mgdl <= float(self.settings["hypo_suspend_threshold_mgdl"]) + 5.0:
+                # Drain half of remaining delayed FPU wave if patient approaches hypoglycemia
+                self._fpu_delayed_bolus_pool_u *= 0.50
 
         law = self.control_law
         if law == "pid_ifb":
@@ -1257,57 +1548,377 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
             basal_u = float(bionic_res["basal_units"])
             corr_u = float(bionic_res["auto_correction_units"])
         else:
-            basal_u = (
-                0.20 * float(pid_res["basal_units"])
-                + 0.25 * float(traj_res["basal_units"])
-                + 0.25 * float(mpc_res["basal_units"])
-                + 0.15 * float(oref1_res["basal_units"])
-                + 0.15 * float(camaps_res["basal_units"])
-            )
-            corr_u = min(
-                max(float(traj_res["auto_correction_units"]), float(oref1_res["auto_correction_units"])),
-                0.5 * (float(pid_res["auto_correction_units"]) + float(mpc_res["auto_correction_units"]))
-                + 0.25,
-            )
+            custom_arb = self.settings.get("custom_arbitration_fn")
+            use_evolved_fusion = bool(self.settings.get("evolved_regime_fusion", False))
+            if callable(custom_arb) or use_evolved_fusion:
+                sched_basal_step = (self.observer.basal_rate_u_hr / 60.0) * dt
+                arb_vec = np.array(
+                    [
+                        float(snap.cgm_glucose_mgdl),
+                        float(self.settings["target_glucose"]),
+                        float(snap.glucose_velocity_mgdl_min),
+                        float(snap.iob_units),
+                        float(snap.cob_grams),
+                        float(sched_basal_step),
+                        float(self.observer.isf),
+                        float(snap.retrospective_correction_mgdl_min),
+                        float(snap.kovatchev_brake_factor),
+                        float(pid_res["basal_units"]),
+                        float(traj_res["basal_units"]),
+                        float(mpc_res["basal_units"]),
+                        float(oref1_res["basal_units"]),
+                        float(camaps_res["basal_units"]),
+                        float(pid_res["auto_correction_units"]),
+                        float(traj_res["auto_correction_units"]),
+                        float(mpc_res["auto_correction_units"]),
+                        float(oref1_res["auto_correction_units"]),
+                    ],
+                    dtype=np.float64,
+                )
+                arb_vec.setflags(write=False)
+                if callable(custom_arb):
+                    out_arb = np.asarray(custom_arb(arb_vec), dtype=np.float64)
+                else:
+                    # AlphaEvolve-discovered regime-fusion law (gen002_isl1_55fbc811; validated zero-shot on UVa/Padova)
+                    v = np.where(np.isfinite(arb_vec), arb_vec, 0.0)
+                    cgm_v, tgt_v, vel_v, iob_v = v[0], v[1], v[2], v[3]
+                    isf_v, res_v, kov_v = max(5.0, v[6]), v[7], v[8]
+                    pb, tb, mb, ob, cb = v[9], v[10], v[11], v[12], v[13]
+                    pc, tc, mc, oc = v[14], v[15], v[16], v[17]
+                    uam_drive = float(
+                        np.clip((cgm_v - tgt_v - 20.0) / 60.0 * np.clip((vel_v + 0.5 * res_v) / 1.5, 0.0, 1.0), 0.0, 1.0)
+                    )
+                    is_rising_meal = (cgm_v > tgt_v + 20.0) and (vel_v > 0.3)
+                    is_hypo_risk = (cgm_v <= 75.0) or (vel_v < -0.5)
+                    base_mix = 0.20 * pb + 0.25 * tb + 0.25 * mb + 0.15 * ob + 0.15 * cb
+                    fast_mix = (
+                        (0.50 * mb + 0.50 * ob)
+                        if is_rising_meal
+                        else (0.40 * max(mb, ob) + 0.30 * cb + 0.30 * tb)
+                    )
+                    descent_guard = float(np.clip((-vel_v - 0.4) / 2.0, 0.0, 1.0))
+                    b_raw = ((1.0 - uam_drive) * base_mix + uam_drive * fast_mix) * (1.0 - 0.60 * descent_guard)
+                    if is_hypo_risk:
+                        b_raw *= 0.3
+                        c_raw = 0.0
+                    else:
+                        base_corr = min(max(tc, oc), 0.50 * (pc + mc) + 0.25 * rho_ped)
+                        uam_micro = uam_drive * max(
+                            0.0, (cgm_v + 25.0 * vel_v - (tgt_v + 30.0)) / max(15.0, 2.0 * isf_v) - 0.6 * iob_v
+                        )
+                        c_raw = (base_corr + min(0.50 * rho_ped, uam_micro)) * (1.0 - 0.90 * descent_guard) * kov_v
+                    out_arb = np.array([b_raw, c_raw], dtype=np.float64)
+                max_b = float(self.settings["max_basal_multiplier"]) * sched_basal_step
+                max_c = float(self.settings["max_bolus_u_per_step"]) * rho_ped
+                basal_u = float(np.clip(np.nan_to_num(out_arb[0], nan=0.0, posinf=max_b, neginf=0.0), 0.0, max_b))
+                corr_u = float(np.clip(np.nan_to_num(out_arb[1], nan=0.0, posinf=max_c, neginf=0.0), 0.0, max_c))
+            else:
+                basal_u = (
+                    0.20 * float(pid_res["basal_units"])
+                    + 0.25 * float(traj_res["basal_units"])
+                    + 0.25 * float(mpc_res["basal_units"])
+                    + 0.15 * float(oref1_res["basal_units"])
+                    + 0.15 * float(camaps_res["basal_units"])
+                )
+                corr_u = min(
+                    max(float(traj_res["auto_correction_units"]), float(oref1_res["auto_correction_units"])),
+                    0.5 * (float(pid_res["auto_correction_units"]) + float(mpc_res["auto_correction_units"]))
+                    + 0.25 * rho_ped,
+                )
 
-        # Mathematical predictive low-glucose suspend (PLGS) & IOB ceiling guard
+        # Mathematical predictive low-glucose suspend (PLGS), optional causal IINTS v2 guard & IOB ceiling
         suspend_thresh = float(self.settings["hypo_suspend_threshold_mgdl"])
         guard_thresh = float(self.settings["hypo_guard_threshold_mgdl"])
         g_min_guard = float(traj_res["g_min_guard_mgdl"])
-        pred_30 = float(data.predicted_glucose_30min or traj_res["g_pred_30_mgdl"])
+        pred_30 = _finite_float(
+            data.predicted_glucose_30min,
+            float(traj_res["g_pred_30_mgdl"]),
+            lo=20.0,
+            hi=600.0,
+        )
 
-        if (
-            snap.cgm_glucose_mgdl <= suspend_thresh
-            or pred_30 <= suspend_thresh
-            or g_min_guard <= suspend_thresh
-        ):
-            basal_u = 0.0
-            corr_u = 0.0
-            meal_bolus_u *= 0.5
-            self._log_reason(
-                "Predictive Low-Glucose Suspend (PLGS) zeroed basal and correction",
-                "safety_constraint",
-                0.0,
-                f"CGM={snap.cgm_glucose_mgdl:.1f}, G_pred30={pred_30:.1f}, G_guard={g_min_guard:.1f} mg/dL.",
-            )
-        elif g_min_guard < guard_thresh or snap.glucose_velocity_mgdl_min < -1.2:
-            attenuation = max(
-                0.0,
-                min(
-                    float(traj_res["kovatchev_brake_factor"]),
-                    (g_min_guard - suspend_thresh) / max(1.0, guard_thresh - suspend_thresh),
-                ),
-            )
-            basal_u *= attenuation
-            corr_u = 0.0
-            self._log_reason(
-                "Kovatchev LBGI & minimum-guard trajectory attenuated insulin delivery",
-                "safety_constraint",
-                basal_u,
-                f"Attenuation={attenuation:.2f} (G_guard={g_min_guard:.1f} mg/dL).",
-            )
+        delta_5m = (
+            0.0
+            if self._prev_cgm_mgdl is None
+            else (snap.cgm_glucose_mgdl - self._prev_cgm_mgdl) * (5.0 / dt)
+        )
+        self._prev_cgm_mgdl = snap.cgm_glucose_mgdl
 
-        iob_headroom = max(0.0, float(self.settings["iob_ceiling_units"]) - snap.iob_units)
+        v2_guard_telemetry: Dict[str, Any] = {
+            "enabled": bool(self.settings.get("v2_guard_enabled", False)),
+            "pisa_compression_active": False,
+            "false_plgs_prevented": False,
+            "post_pisa_rebound_active": False,
+            "rebound_bolus_quarantined": False,
+            "pi90_hypo_brake_active": False,
+            "post_pisa_steps_left": int(self._post_pisa_steps_left),
+        }
+
+        if not bool(self.settings.get("v2_guard_enabled", False)):
+            if (
+                snap.cgm_glucose_mgdl <= suspend_thresh
+                or pred_30 <= suspend_thresh
+                or g_min_guard <= suspend_thresh
+            ):
+                basal_u = 0.0
+                corr_u = 0.0
+                meal_bolus_u *= 0.5
+                self._log_reason(
+                    "Predictive Low-Glucose Suspend (PLGS) zeroed basal and correction",
+                    "safety_constraint",
+                    0.0,
+                    f"CGM={snap.cgm_glucose_mgdl:.1f}, G_pred30={pred_30:.1f}, G_guard={g_min_guard:.1f} mg/dL.",
+                )
+            elif g_min_guard < guard_thresh or snap.glucose_velocity_mgdl_min < -1.2:
+                attenuation = max(
+                    0.0,
+                    min(
+                        float(traj_res["kovatchev_brake_factor"]),
+                        (g_min_guard - suspend_thresh) / max(1.0, guard_thresh - suspend_thresh),
+                    ),
+                )
+                basal_u *= attenuation
+                corr_u = 0.0
+                self._log_reason(
+                    "Kovatchev LBGI & minimum-guard trajectory attenuated insulin delivery",
+                    "safety_constraint",
+                    basal_u,
+                    f"Attenuation={attenuation:.2f} (G_guard={g_min_guard:.1f} mg/dL).",
+                )
+        else:
+            bridge = self._ensure_v2_bridge()
+            obs_row = [
+                snap.cgm_glucose_mgdl,
+                snap.iob_units,
+                snap.cob_grams,
+                self.observer.isf,
+                self.observer.icr,
+                self.observer.basal_rate_u_hr,
+                snap.glucose_velocity_mgdl_min,
+            ]
+            is_standard_5m = abs(dt - 5.0) <= 1e-6
+            if is_standard_5m:
+                self._v2_obs_ring.append(obs_row)
+                if len(self._v2_obs_ring) > 12:
+                    self._v2_obs_ring = self._v2_obs_ring[-12:]
+                if len(self._v2_obs_ring) < 12:
+                    pad_rows = [self._v2_obs_ring[0]] * (12 - len(self._v2_obs_ring)) + self._v2_obs_ring
+                else:
+                    pad_rows = self._v2_obs_ring
+                x_v2 = np.asarray(pad_rows, dtype=np.float64)[None, :, :]
+                v2_diag = bridge.predict_trajectory(x_v2)
+            else:
+                # Preserve exact 55-minute Mini-TCN receptive field `[t - 55, ..., t]` for any dt != 5.0
+                t_now = float(snap.time_minutes)
+                self._v2_timed_obs_buf.append((t_now, obs_row))
+                cutoff_t = t_now - 75.0
+                self._v2_timed_obs_buf = [it for it in self._v2_timed_obs_buf if it[0] >= cutoff_t]
+                ts_arr = np.array([it[0] for it in self._v2_timed_obs_buf], dtype=np.float64)
+                mat_arr = np.asarray([it[1] for it in self._v2_timed_obs_buf], dtype=np.float64)
+                knots = t_now - 5.0 * np.arange(11, -1, -1, dtype=np.float64)
+                interp_mat = np.empty((12, len(obs_row)), dtype=np.float64)
+                for col_i in range(len(obs_row)):
+                    interp_mat[:, col_i] = np.interp(knots, ts_arr, mat_arr[:, col_i])
+                pad_rows = interp_mat.tolist()
+                x_v2 = interp_mat[None, :, :]
+                delta_5m = snap.cgm_glucose_mgdl - float(interp_mat[-2, 0])
+                if (t_now - self._v2_last_knot_min) >= 4.999:
+                    self._v2_last_knot_min = t_now
+                    v2_diag = bridge.predict_trajectory(x_v2)
+                else:
+                    v2_diag = bridge.peek_trajectory(x_v2)
+
+            v2_gate = float(v2_diag["gate"])
+            v2_pred_30m = float(v2_diag["median_30m_mgdl"])
+            v2_pred_60m = float(v2_diag["median_mgdl"][2])
+            v2_pi90_lo_30m = float(v2_diag["pi90_lo_30m_mgdl"])
+            v2_pi90_hi_30m = float(v2_diag["pi90_hi_30m_mgdl"])
+            v2_hypo_prob_30m = float(v2_diag["hypo_prob_30m"])
+            v2_tdd_rho = float(v2_diag["tdd_rho_iob"])
+
+            scheduled_basal_step_u = (self.observer.basal_rate_u_hr / 60.0) * dt
+            target_g = float(self.settings["target_glucose"])
+            min_vel_5m = min(delta_5m, snap.glucose_velocity_mgdl_min * 5.0)
+            drop_20m = snap.cgm_glucose_mgdl - float(pad_rows[-5][0])
+            q_steps_cfg = max(1, int(self.settings.get("post_pisa_quarantine_steps", 7)))
+
+            # Guard A: Active PISA compression anti-starvation (covers both steep onset & compressed nadir plateau)
+            pisa_compression_active = bool(
+                v2_gate >= 0.25
+                and (min_vel_5m <= -7.5 or drop_20m <= -12.0)
+                and (v2_pred_30m - snap.cgm_glucose_mgdl) >= 8.0
+                and v2_pred_30m >= suspend_thresh + 5.0
+                and v2_hypo_prob_30m < 0.30
+            )
+            post_pisa_rebound_active = False
+            false_plgs_prevented = False
+            rebound_bolus_quarantined = False
+            pi90_hypo_brake_active = False
+
+            if pisa_compression_active:
+                self._post_pisa_steps_left = max(self._post_pisa_steps_left, q_steps_cfg)
+                self._post_pisa_minutes_left = max(self._post_pisa_minutes_left, 5.0 * float(q_steps_cfg))
+                if (
+                    basal_u < 0.85 * scheduled_basal_step_u
+                    or snap.cgm_glucose_mgdl <= suspend_thresh
+                    or g_min_guard <= suspend_thresh
+                ):
+                    false_plgs_prevented = True
+                basal_u = max(basal_u, scheduled_basal_step_u)
+                corr_u = 0.0
+                self.pid_integral_u_hr = max(0.0, self.pid_integral_u_hr)
+                self._log_reason(
+                    "IINTS v2 Guard A prevented false PISA compression PLGS shutoff",
+                    "safety_constraint",
+                    basal_u,
+                    f"gate={v2_gate:.2f}, CGM={snap.cgm_glucose_mgdl:.1f}, v2_30m={v2_pred_30m:.1f} mg/dL.",
+                )
+            else:
+                # Guard B: Post-PISA compression release rebound quarantine (vetoes false RC/UAM boluses)
+                internal_peak_g = max(
+                    float(traj_res["g_eventual_mgdl"]),
+                    float(traj_res["g_uam_eventual_mgdl"]) if snap.uam_detected else 0.0,
+                    float(traj_res["g_pred_30_mgdl"]),
+                )
+                if (
+                    snap.cob_grams < 1.0
+                    and meal_bolus_u <= 1e-6
+                    and (
+                        self._post_pisa_steps_left > 0
+                        or (v2_gate >= 0.25 and delta_5m >= 14.0)
+                    )
+                    and (
+                        (internal_peak_g - v2_pred_60m) >= 20.0
+                        or (self._post_pisa_steps_left > 0 and delta_5m >= 10.0)
+                        or (
+                            delta_5m >= 12.0
+                            and v2_pred_60m < float(self.settings["auto_correction_threshold_mgdl"])
+                        )
+                    )
+                ):
+                    post_pisa_rebound_active = True
+                    safe_basal_cap = scheduled_basal_step_u * (
+                        1.0 + max(0.0, min(0.20, (v2_pred_60m - target_g) / max(20.0, 2.0 * self.observer.isf)))
+                    )
+                    if corr_u > 1e-5 or basal_u > safe_basal_cap + 1e-5:
+                        rebound_bolus_quarantined = True
+                    corr_u = 0.0
+                    basal_u = min(basal_u, safe_basal_cap)
+                    # Quarantine observer velocity & retrospective residual from sensor decompression spike
+                    self.observer.retrospective_residual_mgdl_min *= 0.30
+                    v2_slope_est = max(0.0, (v2_pred_30m - snap.cgm_glucose_mgdl) / 30.0)
+                    if float(self.observer.x_hat[1]) > v2_slope_est:
+                        self.observer.x_hat[1] = 0.25 * float(self.observer.x_hat[1]) + 0.75 * v2_slope_est
+                    self._log_reason(
+                        "IINTS v2 Guard B quarantined post-PISA rebound auto-correction/UAM",
+                        "safety_constraint",
+                        basal_u,
+                        f"G_peak={internal_peak_g:.1f} vs v2_60m={v2_pred_60m:.1f} mg/dL (q_left={self._post_pisa_steps_left}).",
+                    )
+
+                # PLGS + Guard C (Clean-regime calibrated PI90 / hypo_prob brake)
+                if (
+                    snap.cgm_glucose_mgdl <= suspend_thresh
+                    or v2_pred_30m <= suspend_thresh
+                    or (v2_gate < 0.25 and g_min_guard <= suspend_thresh)
+                    or (v2_gate < 0.25 and v2_hypo_prob_30m >= 0.50)
+                ):
+                    basal_u = 0.0
+                    corr_u = 0.0
+                    meal_bolus_u *= 0.5
+                    self._log_reason(
+                        "Predictive Low-Glucose Suspend (PLGS + v2) zeroed basal and correction",
+                        "safety_constraint",
+                        0.0,
+                        f"CGM={snap.cgm_glucose_mgdl:.1f}, v2_30m={v2_pred_30m:.1f}, G_guard={g_min_guard:.1f} mg/dL.",
+                    )
+                elif v2_gate < 0.25 and (
+                    (
+                        not bool(self.settings.get("guard_c_pareto_iob_adaptive", False))
+                        and (v2_pi90_lo_30m < suspend_thresh + 8.0 or v2_hypo_prob_30m >= 0.35)
+                    )
+                    or (
+                        bool(self.settings.get("guard_c_pareto_iob_adaptive", False))
+                        and not (
+                            snap.glucose_velocity_mgdl_min >= 0.35
+                            and snap.iob_units <= 0.25 * rho_ped
+                            and v2_pred_30m >= suspend_thresh + 15.0
+                        )
+                        and (
+                            v2_pi90_lo_30m
+                            < suspend_thresh
+                            + 8.0
+                            * min(
+                                1.25,
+                                max(0.25, max(0.0, snap.iob_units) / max(0.35 * rho_ped, 0.8 * self.observer.basal_rate_u_hr)),
+                            )
+                            or v2_hypo_prob_30m >= 0.38
+                        )
+                    )
+                ):
+                    pi90_hypo_brake_active = True
+                    attenuation = max(
+                        0.0,
+                        min(
+                            float(traj_res["kovatchev_brake_factor"]),
+                            (v2_pi90_lo_30m - (suspend_thresh - 5.0)) / 15.0,
+                        ),
+                    )
+                    basal_u *= attenuation
+                    corr_u = 0.0
+                    self._log_reason(
+                        "IINTS v2 Guard C PI90 lower-bound attenuated insulin delivery",
+                        "safety_constraint",
+                        basal_u,
+                        f"v2_PI90_lo={v2_pi90_lo_30m:.1f} mg/dL, hypo_prob={v2_hypo_prob_30m:.2f}.",
+                    )
+                elif not post_pisa_rebound_active and v2_gate < 0.25 and (
+                    g_min_guard < guard_thresh or snap.glucose_velocity_mgdl_min < -1.2
+                ):
+                    attenuation = max(
+                        0.0,
+                        min(
+                            float(traj_res["kovatchev_brake_factor"]),
+                            (g_min_guard - suspend_thresh) / max(1.0, guard_thresh - suspend_thresh),
+                        ),
+                    )
+                    basal_u *= attenuation
+                    corr_u = 0.0
+                    self._log_reason(
+                        "Kovatchev LBGI & minimum-guard trajectory attenuated insulin delivery",
+                        "safety_constraint",
+                        basal_u,
+                        f"Attenuation={attenuation:.2f} (G_guard={g_min_guard:.1f} mg/dL).",
+                    )
+
+                if is_standard_5m:
+                    if self._post_pisa_steps_left > 0:
+                        self._post_pisa_steps_left -= 1
+                        self._post_pisa_minutes_left = 5.0 * float(self._post_pisa_steps_left)
+                else:
+                    if self._post_pisa_minutes_left > 0.0:
+                        self._post_pisa_minutes_left = max(0.0, self._post_pisa_minutes_left - dt)
+                        self._post_pisa_steps_left = int(math.ceil(self._post_pisa_minutes_left / 5.0))
+
+            v2_guard_telemetry = {
+                "enabled": True,
+                "gate_mode": str(self.settings.get("v2_gate_mode", "v2")),
+                "gate": v2_gate,
+                "pred_30m_mgdl": v2_pred_30m,
+                "pred_60m_mgdl": v2_pred_60m,
+                "pi90_lo_30m_mgdl": v2_pi90_lo_30m,
+                "pi90_hi_30m_mgdl": v2_pi90_hi_30m,
+                "hypo_prob_30m": v2_hypo_prob_30m,
+                "tdd_rho_iob": v2_tdd_rho,
+                "pisa_compression_active": pisa_compression_active,
+                "false_plgs_prevented": false_plgs_prevented,
+                "post_pisa_rebound_active": post_pisa_rebound_active,
+                "rebound_bolus_quarantined": rebound_bolus_quarantined,
+                "pi90_hypo_brake_active": pi90_hypo_brake_active,
+                "post_pisa_steps_left": int(self._post_pisa_steps_left),
+            }
+
+        iob_headroom = max(0.0, self._effective_iob_ceiling() - snap.iob_units)
         if corr_u > iob_headroom:
             corr_u = iob_headroom
 
@@ -1315,7 +1926,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
             self.last_auto_correction_time_min = snap.time_minutes
 
         total_u = min(
-            float(self.settings["max_total_u_per_step"]),
+            float(self.settings["max_total_u_per_step"]) * rho_ped,
             max(0.0, basal_u + corr_u + meal_bolus_u),
         )
         self.observer.record_delivery(total_u, dt)
@@ -1341,6 +1952,11 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
             "observable_only": True,
             "peeks_patient_state": False,
             "mathematical_telemetry": {
+                "active_preset": self.active_preset,
+                "clinical_use": False,
+                "medical_device": False,
+                "pediatric_scale_rho": rho_ped,
+                "fpu_delayed_pool_units": float(self._fpu_delayed_bolus_pool_u),
                 "observer": asdict(snap),
                 "pid_ifb": pid_res,
                 "trajectory_impulse": traj_res,
@@ -1348,6 +1964,7 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
                 "oref1_smb": oref1_res,
                 "camaps_bayesian_mpc": camaps_res,
                 "bionic_autonomous": bionic_res,
+                "iints_v2_guard": v2_guard_telemetry,
             },
         }
 

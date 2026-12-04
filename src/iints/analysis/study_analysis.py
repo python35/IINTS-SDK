@@ -657,18 +657,30 @@ def _calibration_from_results(results_df: pd.DataFrame) -> dict[str, Any] | None
     predicted_column = "predicted_glucose_ai_30min"
     if observed_column not in results_df.columns or predicted_column not in results_df.columns:
         return None
-    predicted_std = None
+    obs_raw = pd.to_numeric(results_df[observed_column], errors="coerce").to_numpy(dtype=float)
+    pred_raw = pd.to_numeric(results_df[predicted_column], errors="coerce").to_numpy(dtype=float)
+    valid_mask = np.isfinite(obs_raw) & np.isfinite(pred_raw)
+    predicted_std_raw = None
     if "predictor_uncertainty_std_mgdl" in results_df.columns:
-        predicted_std = pd.to_numeric(results_df["predictor_uncertainty_std_mgdl"], errors="coerce").to_numpy(dtype=float)
+        predicted_std_raw = pd.to_numeric(results_df["predictor_uncertainty_std_mgdl"], errors="coerce").to_numpy(dtype=float)
+    if not np.any(valid_mask):
+        return None
+    obs_valid = obs_raw[valid_mask]
+    pred_valid = pred_raw[valid_mask]
+    std_valid: np.ndarray | None = None
+    if predicted_std_raw is not None:
+        cand_std = predicted_std_raw[valid_mask]
+        if np.all(np.isfinite(cand_std)) and np.all(cand_std >= 0.0):
+            std_valid = cand_std
     report = forecast_error_report(
-        results_df[observed_column].to_numpy(dtype=float),
-        results_df[predicted_column].to_numpy(dtype=float),
-        predicted_std,
+        obs_valid,
+        pred_valid,
+        std_valid,
     )
     alignment = _uncertainty_error_alignment(
-        results_df[observed_column].to_numpy(dtype=float),
-        results_df[predicted_column].to_numpy(dtype=float),
-        predicted_std,
+        obs_raw,
+        pred_raw,
+        predicted_std_raw,
     )
     if alignment is not None:
         report["uncertainty_error_alignment"] = alignment

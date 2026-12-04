@@ -15,6 +15,7 @@ from iints.core.patient.calibration import (
     hovorka_euglycaemic_basal_rate,
     measure_fasting_drift,
     measure_insulin_sensitivity_factor,
+    measure_plasma_insulin_tmax,
     run_protocol,
 )
 from iints.core.patient.hovorka_model import HovorkaPatientModel
@@ -143,3 +144,122 @@ def test_bergman_absorption_and_emptying_can_be_set_from_literature() -> None:
 def test_unknown_insulin_action_reference_is_rejected() -> None:
     with pytest.raises(ValueError, match="insulin_action_reference"):
         BergmanPatientModel(insulin_action_reference="magic")
+
+
+# --------------------------------------------------------------------------
+# R9: a documented parameter the ODE never read
+# --------------------------------------------------------------------------
+def _hovorka_factory(**params):
+    import dataclasses
+
+    base = HovorkaPatientModel(initial_glucose=120.0).params
+    replaced = dataclasses.replace(base, **params)
+
+    def factory():
+        return HovorkaPatientModel(
+            initial_glucose=120.0, basal_insulin_rate=0.64,
+            insulin_sensitivity_scale=0.5858, hovorka_params=replaced,
+            max_glucose_rate_mgdl_per_min=10.0, min_glucose_mgdl=20.0)
+
+    return factory
+
+
+def test_r9_t_max_i_reaches_the_ode():
+    """A published parameter set sets t_max_I; the ODE must honour it.
+
+    Before R9 the absorption time came from a hard-coded insulin-type table
+    and `t_max_I` was stored but never read, so every parameter set silently
+    ran at 55 minutes.
+    """
+    peaks = {t: measure_plasma_insulin_tmax(_hovorka_factory(t_max_I=t), 0.64)
+             for t in (25.0, 55.0, 90.0)}
+    assert peaks[25.0] < peaks[55.0] < peaks[90.0]
+    assert peaks[90.0] - peaks[25.0] > 30.0
+
+
+def test_r9_insulin_type_table_still_applies_at_the_default():
+    """The table keeps working while t_max_I is left alone (no behaviour change)."""
+    fast = measure_plasma_insulin_tmax(_hovorka_factory(insulin_type="fiasp"), 0.64)
+    slow = measure_plasma_insulin_tmax(_hovorka_factory(insulin_type="regular"), 0.64)
+    default = measure_plasma_insulin_tmax(
+        _hovorka_factory(insulin_type="novolog"), 0.64)
+    assert fast < default < slow
+
+
+def test_r9_explicit_override_still_wins():
+    peak = measure_plasma_insulin_tmax(
+        _hovorka_factory(t_max_I=90.0, t_max_I_override=30.0), 0.64)
+    reference = measure_plasma_insulin_tmax(_hovorka_factory(t_max_I=90.0), 0.64)
+    assert peak < reference
+
+
+def test_r10_absorption_rate_survives_a_parameter_object():
+    """R10: supplying a parameter object must not drop the absorption rate.
+
+    A parameter object whose fields equal the defaults must reproduce the
+    default model exactly; before R10 it silently reverted t_max_G.
+    """
+    import dataclasses
+
+    from iints.core.patient.hovorka_model import HovorkaParameters
+
+    rate = 0.0125
+    without = HovorkaPatientModel(initial_glucose=120.0, basal_insulin_rate=0.5,
+                                  glucose_absorption_rate=rate,
+                                  max_glucose_rate_mgdl_per_min=10.0)
+    with_default_params = HovorkaPatientModel(
+        initial_glucose=120.0, basal_insulin_rate=0.5,
+        glucose_absorption_rate=rate, hovorka_params=HovorkaParameters(),
+        max_glucose_rate_mgdl_per_min=10.0)
+    assert without.params.t_max_G == pytest.approx(1.0 / rate)
+    assert with_default_params.params.t_max_G == pytest.approx(without.params.t_max_G)
+
+    explicit = HovorkaPatientModel(
+        initial_glucose=120.0, basal_insulin_rate=0.5,
+        glucose_absorption_rate=rate,
+        hovorka_params=dataclasses.replace(HovorkaParameters(), t_max_G=30.0),
+        max_glucose_rate_mgdl_per_min=10.0)
+    assert explicit.params.t_max_G == pytest.approx(30.0)
+
+
+def _quiet_run(patient, minutes: int = 120) -> float:
+    """Run the patient at its own basal rate and report the final glucose."""
+    rate = patient.basal_insulin_rate
+    glucose = patient.current_glucose
+    for _ in range(minutes // 5):
+        glucose = patient.update(5.0, rate * 5.0 / 60.0, 0.0)
+    return float(glucose)
+
+
+def test_r11_anchor_glucose_preserves_the_compartment_ratio():
+    """Writing Q1 alone leaves the slow compartment behind."""
+    patient = HovorkaPatientModel(initial_glucose=120.0)
+    before = patient.get_state()["ode_state"]
+    ratio_before = before[1] / before[0]
+    patient.anchor_glucose(80.0)
+    after = patient.get_state()["ode_state"]
+    assert after[0] == pytest.approx(80.0 * patient._glucose_volume_dl())
+    assert after[1] / after[0] == pytest.approx(ratio_before, rel=1e-12)
+    assert patient.current_glucose == pytest.approx(80.0)
+
+
+def test_r11_anchor_without_rescaling_drifts_back():
+    """The old behaviour pulls the glucose back toward the pre-anchor level."""
+    def anchored(rescale: bool) -> float:
+        patient = HovorkaPatientModel(initial_glucose=120.0)
+        for _ in range(24):          # settle two hours at the basal rate
+            patient.update(5.0, patient.basal_insulin_rate * 5.0 / 60.0, 0.0)
+        patient.anchor_glucose(80.0, rescale_slow_compartment=rescale)
+        return _quiet_run(patient)
+
+    consistent = anchored(True)
+    legacy = anchored(False)
+    assert legacy > consistent + 5.0, (legacy, consistent)
+    assert abs(consistent - 80.0) < abs(legacy - 80.0)
+
+
+def test_r11_anchor_glucose_rejects_impossible_values():
+    patient = HovorkaPatientModel(initial_glucose=120.0)
+    for bad in (0.0, -5.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            patient.anchor_glucose(bad)

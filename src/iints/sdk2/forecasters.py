@@ -23,6 +23,11 @@ import pandas as pd
 from scipy.signal import savgol_filter
 
 from iints.analysis import nonlinear_propagator as nlp
+from iints.analysis.glycemic_math import (
+    ar2_wold_forecast_std,
+    project_ar2_schur_stable,
+    van_loan_discretize_lti,
+)
 from iints.core.control.linear_plant import linearise
 from iints.core.control.meal_observer import MealLinearModel, MealObserver
 from iints.core.patient import equilibrium as eq
@@ -229,10 +234,11 @@ class AR2Forecaster(GlucoseForecaster):
             design = np.column_stack([level_dev, dy_prev])
             pen = np.diag([400.0, 10.0])
             w = np.linalg.solve(design.T @ design + pen, design.T @ dy_next)
-            self.reversion = float(np.clip(w[0], -0.045, 0.0))
-            self.momentum = float(np.clip(w[1], -0.35, 0.72))
+            raw_rev = float(np.clip(w[0], -0.045, -1e-4))
+            raw_mom = float(np.clip(w[1], -0.35, 0.72))
+            self.reversion, self.momentum = project_ar2_schur_stable(raw_rev, raw_mom)
             resid = dy_next - design @ np.array([self.reversion, self.momentum])
-            self.innov_sd = float(np.clip(np.std(resid), 2.0, 20.0))
+            self.innov_sd = float(np.clip(np.std(resid, ddof=min(2, max(0, resid.size - 1))), 2.0, 20.0))
 
     def predict_horizons(
         self,
@@ -263,11 +269,12 @@ class AR2Forecaster(GlucoseForecaster):
             path[k] = nxt
             c_prev, c_cur = c_cur, nxt
 
+        wold_sds = ar2_wold_forecast_std(self.reversion, self.momentum, self.innov_sd, max_steps)
         pt, lo, hi = {}, {}, {}
         for h in horizons_minutes:
             idx = stale + max(1, int(round(h / step_minutes)))
             pred = float(path[idx])
-            sd = self.innov_sd * float(np.sqrt(idx)) * 1.25
+            sd = float(wold_sds[idx - 1])
             pt[int(h)] = pred
             lo[int(h)] = float(np.clip(pred - Z_90 * sd, 20.0, 500.0))
             hi[int(h)] = float(np.clip(pred + Z_90 * sd, 20.0, 500.0))
@@ -296,12 +303,13 @@ class AR2Forecaster(GlucoseForecaster):
             paths[:, k] = nxt
             c_prev, c_cur = c_cur, nxt
 
+        wold_sds = ar2_wold_forecast_std(self.reversion, self.momentum, self.innov_sd, max_total)
         rows_idx = np.arange(len(eval_origins))
         out: Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         for h in horizons_minutes:
             idx = st + max(1, int(round(h / step_minutes)))
             preds = paths[rows_idx, idx]
-            sds = self.innov_sd * np.sqrt(idx) * 1.25
+            sds = wold_sds[idx - 1]
             out[int(h)] = (
                 preds,
                 np.clip(preds - Z_90 * sds, 20.0, 500.0),
@@ -521,12 +529,12 @@ class MechanisticKalmanGrayBoxForecaster(GlucoseForecaster):
         zero_carbs = np.zeros((1, max_steps), dtype=float)
         traj = nlp.propagate(phys, rate, zero_carbs, self.plant_params, step_minutes=step_minutes, substeps=2)[0]
 
-        a_mat, _ = obs.transition(step_minutes)
+        a_mat, q_d = van_loan_discretize_lti(obs.continuous_A, obs.Q, step_minutes)
         c_vec = obs.measurement_C
         cov = obs.P.copy()
         sds = np.empty(max_steps, dtype=float)
         for k in range(max_steps):
-            cov = a_mat @ cov @ a_mat.T + obs.Q * step_minutes
+            cov = a_mat @ cov @ a_mat.T + q_d
             sds[k] = float(np.sqrt(max(1.0, c_vec @ cov @ c_vec + obs.readout_variance)))
 
         pt, lo, hi = {}, {}, {}
@@ -591,12 +599,12 @@ class MechanisticKalmanGrayBoxForecaster(GlucoseForecaster):
         zero_carbs = np.zeros((len(eval_origins), max_steps), dtype=float)
         traj = nlp.propagate(phys, rate, zero_carbs, self.plant_params, step_minutes=step_minutes, substeps=2)
 
-        a_mat, _ = obs.transition(step_minutes)
+        a_mat, q_d = van_loan_discretize_lti(obs.continuous_A, obs.Q, step_minutes)
         c_vec = obs.measurement_C
         cov = obs.P.copy()
         base_sds = np.empty(max_steps, dtype=float)
         for k in range(max_steps):
-            cov = a_mat @ cov @ a_mat.T + obs.Q * step_minutes
+            cov = a_mat @ cov @ a_mat.T + q_d
             base_sds[k] = float(np.sqrt(max(1.0, c_vec @ cov @ c_vec + obs.readout_variance)))
 
         origin_misses = miss_arr[eval_origins]
@@ -612,12 +620,33 @@ class MechanisticKalmanGrayBoxForecaster(GlucoseForecaster):
         return out_map
 
 
+def _create_v2_physics_gated_sdk2(**kwargs: object) -> GlucoseForecaster:
+    from iints.forecasting.sdk_bridge import V2PhysicsGatedSDK2Forecaster
+
+    return V2PhysicsGatedSDK2Forecaster(**kwargs)  # type: ignore[arg-type]
+
+
+def _create_v2_online_quarantined_sdk2(**kwargs: object) -> GlucoseForecaster:
+    from iints.forecasting.sdk_bridge import V2OnlineQuarantinedSDK2Forecaster
+
+    return V2OnlineQuarantinedSDK2Forecaster(**kwargs)  # type: ignore[arg-type]
+
+
+def _create_v2_pediatric_aware_sdk2(**kwargs: object) -> GlucoseForecaster:
+    from iints.forecasting.sdk_bridge import V2PediatricAwareSDK2Forecaster
+
+    return V2PediatricAwareSDK2Forecaster(**kwargs)  # type: ignore[arg-type]
+
+
 _FORECASTER_REGISTRY: Dict[str, Callable[..., GlucoseForecaster]] = {
     PersistenceForecaster.model_id: PersistenceForecaster,
     LinearSavgolForecaster.model_id: LinearSavgolForecaster,
     AR2Forecaster.model_id: AR2Forecaster,
     RidgeWindowMLForecaster.model_id: RidgeWindowMLForecaster,
     MechanisticKalmanGrayBoxForecaster.model_id: MechanisticKalmanGrayBoxForecaster,
+    "iints_v2_physics_gated_int8": _create_v2_physics_gated_sdk2,
+    "iints_v2_online_quarantined_int8": _create_v2_online_quarantined_sdk2,
+    "iints_v2_pediatric_aware_int8": _create_v2_pediatric_aware_sdk2,
     "baseline_v1": PersistenceForecaster,
     "statistical_ar2": AR2Forecaster,
     "ml_ridge": RidgeWindowMLForecaster,

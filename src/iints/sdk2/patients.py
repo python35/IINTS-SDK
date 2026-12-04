@@ -231,18 +231,20 @@ class ExternalSimglucoseAdapter:
                 "External simulator 'simglucose' is not installed in this environment. "
                 "Install 'simglucose' to run cross-simulator checks against it."
             )
+        from iints.core.patient.patient_factory import PatientFactory
+
         self.spec = spec
-        self.profile_id = spec.profile if "#" in spec.profile else "adult#001"
+        if "#" in spec.profile and spec.profile in PatientFactory.SIMGLUCOSE_PATIENTS:
+            self.profile_id = spec.profile
+        else:
+            # Deterministically map non-hash profile IDs onto the 30 UVA/Padova patients
+            digits = "".join(ch for ch in spec.profile if ch.isdigit())
+            idx = (int(digits) - 1) % len(PatientFactory.SIMGLUCOSE_PATIENTS) if digits else 10
+            self.profile_id = PatientFactory.SIMGLUCOSE_PATIENTS[idx]
         self._build()
 
     def _build(self) -> None:
-        self._model = SimglucosePatientWrapper(
-            patient_name=self.profile_id,
-            initial_glucose=self.spec.initial_glucose_mgdl,
-            basal_insulin_rate=self.spec.basal_u_per_h,
-            insulin_sensitivity=self.spec.insulin_sensitivity_mgdl_per_u,
-            carb_factor=self.spec.carb_factor_g_per_u,
-        )
+        self._model = SimglucosePatientWrapper.from_uva_padova_profile(self.profile_id)
 
     def reset(self) -> None:
         self._build()

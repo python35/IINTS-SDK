@@ -12,6 +12,18 @@ from .physiology import (
 )
 
 
+def _unpickle_patient_model_domain_error(
+    message: str,
+    current_glucose: float,
+    proposed_glucose: float,
+) -> "PatientModelDomainError":
+    return PatientModelDomainError(
+        message,
+        current_glucose=current_glucose,
+        proposed_glucose=proposed_glucose,
+    )
+
+
 class PatientModelDomainError(RuntimeError):
     """The model left its declared numerical/physiological validity domain."""
 
@@ -25,6 +37,12 @@ class PatientModelDomainError(RuntimeError):
         super().__init__(message)
         self.current_glucose = float(current_glucose)
         self.proposed_glucose = float(proposed_glucose)
+
+    def __reduce__(self):
+        return (
+            _unpickle_patient_model_domain_error,
+            (str(self.args[0]) if self.args else "", self.current_glucose, self.proposed_glucose),
+        )
 
 # Use custom patient model as default to avoid simglucose dependency issues
 # from simglucose.simulation.env import T1DSimEnv
@@ -51,7 +69,8 @@ class CustomPatientModel:
                  dawn_end_hour: float = 8.0,
                  carb_absorption_duration_minutes: float = 240.0,
                  max_glucose_rate_mgdl_per_min: float = 3.0,
-                 molecular_affinity_scalar: float = 1.0):
+                 molecular_affinity_scalar: float = 1.0,
+                 endogenous_production_scale: float = 1.0):
         """
         Initializes the patient model with simplified parameters.
 
@@ -125,6 +144,12 @@ class CustomPatientModel:
             )
 
         self.basal_insulin_rate = float(basal_insulin_rate)
+        # 1.0 balances the programmed basal exactly; 0.0 reproduces the
+        # behaviour before M1/M2 were repaired, where a programmed basal acted
+        # as a permanent subtraction.
+        if not np.isfinite(endogenous_production_scale) or endogenous_production_scale < 0.0:
+            raise ValueError("endogenous_production_scale must be finite and non-negative")
+        self.endogenous_production_scale = float(endogenous_production_scale)
         self.molecular_affinity_scalar = float(molecular_affinity_scalar)
         self.nominal_insulin_sensitivity = float(insulin_sensitivity)
         # Keep the configured ISF separate from the experimental molecular
@@ -216,12 +241,34 @@ class CustomPatientModel:
             )
         return float(proposed_glucose)
 
+    def _primed_basal_doses(self, step_minutes: float = 5.0) -> list:
+        """Start from a patient who has been on their basal rate all along.
+
+        The endogenous production term is at full strength from the first
+        step, but a freshly reset patient has no insulin on board, so the
+        basal insulin it is meant to balance has not built up yet. Without
+        priming, a fasting run therefore climbs for the first few hours and
+        only then settles — a startup artefact, not physiology. Seeding the
+        action history with the basal doses of the preceding action window
+        puts the patient in the steady state it is supposed to represent.
+
+        Set ``endogenous_production_scale=0.0`` for the pre-M1/M2 behaviour;
+        the priming then has nothing to balance and is skipped.
+        """
+        if self.endogenous_production_scale <= 0.0 or self.basal_insulin_rate <= 0.0:
+            return []
+        duration, _peak = self._effective_insulin_curve()
+        per_step = float(self.basal_insulin_rate) * step_minutes / 60.0
+        steps = int(max(1.0, float(duration) // step_minutes))
+        return [{"amount": per_step, "age": (index + 1) * step_minutes}
+                for index in range(steps)]
+
     def reset(self):
         """Resets the patient's state to initial conditions."""
         self.current_glucose = self.initial_glucose
         self.insulin_on_board = 0.0
         self.carbs_on_board = 0.0
-        self.active_insulin_doses = [] # List of {'amount': float, 'age': float}
+        self.active_insulin_doses = self._primed_basal_doses()
         self.active_carb_intakes = [] # (carb_amount, time_since_intake)
         self.is_exercising = False
         self.exercise_intensity = 0.0
@@ -384,6 +431,25 @@ class CustomPatientModel:
             exercise_effect = self.exercise_intensity * self.exercise_glucose_consumption_rate * time_step
 
 
+        # --- Endogenous glucose production (M1/M2) ---
+        # The liver releases glucose continuously, and the programmed basal
+        # rate is the insulin dose that balances it. Without this term the
+        # basal insulin acted as a permanent subtraction and a programmed
+        # basal drove the patient steadily downward: at a 110 mg/dL target the
+        # fasting glucose settled at 87.7-89.5 mg/dL depending on the rate.
+        #
+        # Production is expressed in the same currency as the insulin effect,
+        # so that over an interval a steady basal delivery and the production
+        # it is meant to cover cancel exactly. A bolus, a temporary rate or a
+        # pump stop therefore moves the glucose, while the programmed basal on
+        # its own does not.
+        endogenous_production = (
+            self.endogenous_production_scale
+            * self.basal_insulin_rate
+            * (time_step / 60.0)
+            * effective_isf
+        )
+
         # --- Basal metabolic glucose production/consumption (simplified) ---
         # Homeostatic drift toward a basal target (prevents runaway decline)
         # Stress increases endogenous glucose production, shifting the basal target up
@@ -402,7 +468,8 @@ class CustomPatientModel:
             ) * time_step
 
         # --- Update glucose ---
-        delta_glucose = carb_effect - insulin_effect - exercise_effect + basal_glucose_change + dawn_effect
+        delta_glucose = (carb_effect - insulin_effect + endogenous_production
+                         - exercise_effect + basal_glucose_change + dawn_effect)
         proposed_glucose = self.current_glucose + delta_glucose
         try:
             self.current_glucose = self._guard_glucose_transition(

@@ -40,6 +40,29 @@ def generate_virtual_cohort(
     n_unseen = max(1, int(round(n_profiles * unseen_fraction)))
     n_dev = n_profiles - n_unseen
 
+    if model == "simglucose":
+        from iints.core.patient.patient_factory import SIMGLUCOSE_AVAILABLE, PatientFactory, SimglucosePatientWrapper
+
+        if SIMGLUCOSE_AVAILABLE:
+            names = PatientFactory.SIMGLUCOSE_PATIENTS
+            cohort_sg: List[PatientSpec] = []
+            for idx in range(n_profiles):
+                split_sg: Literal["dev", "unseen"] = "dev" if idx < n_dev else "unseen"
+                pname = names[idx % len(names)]
+                prof = SimglucosePatientWrapper.uva_padova_profile(pname)
+                cohort_sg.append(
+                    PatientSpec(
+                        model="simglucose",
+                        profile=pname if n_profiles <= len(names) else f"{pname}_rep{idx // len(names)}",
+                        split=split_sg,
+                        initial_glucose_mgdl=float(np.clip(prof["fasting_glucose_mgdl"], 45.0, 340.0)),
+                        basal_u_per_h=float(np.clip(prof["basal_rate_u_per_hr"], 0.1, 8.0)),
+                        insulin_sensitivity_mgdl_per_u=float(np.clip(prof["quest_cf_mgdl_per_u"], 5.1, 249.0)),
+                        carb_factor_g_per_u=float(np.clip(prof["quest_cr_g_per_u"], 2.1, 59.0)),
+                    )
+                )
+            return cohort_sg
+
     # Stratified Latin-Hypercube-like quantiles shuffled deterministically
     u_basal = (np.arange(n_profiles) + rng.uniform(0.1, 0.9, size=n_profiles)) / n_profiles
     u_gluc = (np.arange(n_profiles) + rng.uniform(0.1, 0.9, size=n_profiles)) / n_profiles

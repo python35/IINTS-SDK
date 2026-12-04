@@ -22,6 +22,9 @@ class AlgorithmInput:
     predicted_glucose_30min_std: Optional[float] = None
     predictor_in_distribution: Optional[bool] = None
     predictor_gate_reason: Optional[str] = None
+    protein_intake: float = 0.0
+    fat_intake: float = 0.0
+    meal_tau_minutes: Optional[float] = None
 
 
 @dataclass
@@ -298,6 +301,13 @@ class InsulinAlgorithm(ABC):
         """
         self.state = {}
         self.why_log = []
+
+    def record_delivery(self, delivered_units: float, time_step: float) -> None:
+        """Receive actual post-supervisor/post-pump delivery for an interval.
+
+        Default controllers need no feedback. Stateful model-based controllers
+        override this hook instead of treating a proposal as delivered insulin.
+        """
 
     def get_state(self) -> Dict[str, Any]:
         """

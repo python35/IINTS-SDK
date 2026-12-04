@@ -86,6 +86,7 @@ def run_simulation(
     scenario: Optional[Union[str, Path, Dict[str, Any]]] = None,
     patient_config: Union[str, Path, Dict[str, Any], PatientProfile] = "default_patient",
     patient_model_type: str = "auto",
+    patient_id: Optional[str] = None,
     sensor_noise_std: Optional[float] = None,
     sensor_lag_minutes: Optional[int] = None,
     sensor_dropout_prob: Optional[float] = None,
@@ -112,7 +113,16 @@ def run_simulation(
     output_path = resolve_output_dir(output_dir, run_id)
 
     patient_params = _resolve_patient_config(patient_config)
-    patient_model = PatientFactory.create_patient(patient_type=patient_model_type, **patient_params)
+    if patient_model_type == "simglucose" and patient_id is not None and patient_config == "default_patient":
+        from iints.core.patient.patient_factory import SimglucosePatientWrapper
+
+        patient_model = SimglucosePatientWrapper.from_uva_padova_profile(patient_id)
+    else:
+        patient_model = PatientFactory.create_patient(
+            patient_type=patient_model_type,
+            patient_id=patient_id,
+            **patient_params,
+        )
 
     scenario_payload = _resolve_scenario_payloads(scenario)
     stress_event_payloads = scenario_payload.get("stress_events", []) if scenario_payload else []
@@ -142,13 +152,30 @@ def run_simulation(
             scale=physiology_variation_scale,
         )
 
+    resolved_predictor = predictor
+    if isinstance(predictor, (str, Path)):
+        from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec
+
+        v2_bridge = resolve_v2_predictor_spec(predictor, step_minutes=float(time_step))
+        if v2_bridge is not None:
+            resolved_predictor = v2_bridge
+        elif Path(predictor).is_file():
+            from iints.research.predictor import load_predictor_service
+
+            resolved_predictor = load_predictor_service(Path(predictor))
+        else:
+            raise ValueError(
+                f"Unknown predictor spec or missing checkpoint '{predictor}'. "
+                "Supported built-in v2 aliases: 'v2_online_int8', 'v2_physics_gated_int8', 'v2_risk_aware_int8'."
+            )
+
     simulator = Simulator(
         patient_model=patient_model,
         algorithm=algorithm_instance,
         time_step=time_step,
         seed=resolved_seed,
         safety_config=effective_safety_config,
-        predictor=predictor,
+        predictor=resolved_predictor,
         sensor_model=sensor_model,
         physiology_variation_model=physiology_variation_model,
     )
@@ -198,7 +225,7 @@ def run_simulation(
         "physiology_variation_model": (
             physiology_variation_model.get_state() if physiology_variation_model else None
         ),
-        "predictor": _predictor_metadata(predictor),
+        "predictor": _predictor_metadata(resolved_predictor),
     }
     config_path = output_path / "config.json"
     write_json(config_path, config_payload)

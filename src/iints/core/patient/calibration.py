@@ -36,7 +36,7 @@ against its own definitions; it does not fit patient data.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -49,10 +49,12 @@ __all__ = [
     "hovorka_euglycaemic_basal_rate",
     "hovorka_euglycaemic_insulin",
     "hovorka_fasting_balance",
+    "measure_basal_dose_response",
     "measure_clinical_parameters",
     "measure_fasting_drift",
     "measure_insulin_sensitivity_factor",
     "measure_plasma_insulin_tmax",
+    "measure_pump_stop_response",
     "plasma_insulin_mu_per_l",
     "run_protocol",
 ]
@@ -196,6 +198,76 @@ def measure_plasma_insulin_tmax(
     if not np.isfinite(insulin).any():
         return float("nan")
     return float(run["time"][int(np.nanargmax(insulin))] - run["time"][0])
+
+
+def measure_pump_stop_response(
+    factory: Callable[[], Any],
+    basal_u_per_h: float,
+    *,
+    hours: float = 8.0,
+    dt: float = 5.0,
+) -> Dict[str, float]:
+    """What happens when insulin delivery stops, the way an occlusion does.
+
+    The patient starts at its own steady state and receives nothing. The
+    reported slope is taken between the first and fourth hour, because the
+    first hour is dominated by insulin still being absorbed; published
+    occlusion series report the rise over that same later window.
+    """
+    run = run_protocol(factory(), hours * 60.0, 0.0, dt=dt)
+    glucose = run["glucose"]
+    times = run["time"]
+
+    def at(minute: float) -> float:
+        if times.size == 0 or minute > times[-1]:
+            return float("nan")
+        return float(np.interp(minute, times, glucose))
+
+    start = float(glucose[0]) if glucose.size else float("nan")
+    first, fourth = at(60.0), at(240.0)
+    slope = (fourth - first) / 180.0 if np.isfinite(first) and np.isfinite(fourth) else float("nan")
+    return {
+        "slope_1_to_4h_mgdl_per_min": float(slope),
+        "rise_at_2h_mgdl": float(at(120.0) - start),
+        "final_glucose_mgdl": float(glucose[-1]) if glucose.size else float("nan"),
+        "aborted": bool(run["aborted"]),
+        "abort_minute": float(run["abort_minute"]),
+    }
+
+
+def measure_basal_dose_response(
+    factory: Callable[[], Any],
+    basal_u_per_h: float,
+    *,
+    multipliers: Sequence[float] = (0.5, 1.0, 1.5),
+    hours: float = 12.0,
+    dt: float = 5.0,
+) -> Dict[str, Any]:
+    """Does the basal rate move glucose at all?
+
+    A pump simulator in which the basal rate has no measurable effect cannot
+    be used to study basal titration, however plausible its other behaviour
+    looks. The reported range is the spread of the end-of-window glucose over
+    the requested multipliers.
+    """
+    if not multipliers:
+        raise ValueError("multipliers must not be empty")
+    finals: Dict[float, float] = {}
+    aborted = False
+    for multiplier in multipliers:
+        rate = float(basal_u_per_h) * float(multiplier)
+        run = run_protocol(factory(), hours * 60.0, rate, dt=dt)
+        aborted = aborted or bool(run["aborted"])
+        glucose = run["glucose"]
+        finals[float(multiplier)] = (float(glucose[-1]) if glucose.size
+                                     else float("nan"))
+    values = [value for value in finals.values() if np.isfinite(value)]
+    spread = (max(values) - min(values)) if len(values) > 1 else float("nan")
+    return {
+        "final_glucose_mgdl": finals,
+        "range_mgdl": float(spread),
+        "aborted": aborted,
+    }
 
 
 def measure_clinical_parameters(

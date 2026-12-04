@@ -134,7 +134,23 @@ class Simulator:
         self.sensor_model = sensor_model or SensorModel(seed=seed)
         self.pump_model = pump_model or PumpModel(seed=seed)
         self.physiology_variation_model = physiology_variation_model
-        self.predictor = predictor
+        if isinstance(predictor, str):
+            from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec
+
+            resolved_pred = resolve_v2_predictor_spec(predictor, step_minutes=float(self.time_step))
+            self.predictor = resolved_pred if resolved_pred is not None else predictor
+        elif predictor is None and bool(getattr(self.algorithm, "settings", {}).get("v2_guard_enabled", False)):
+            from iints.forecasting.sdk_bridge import SimulatorV2PredictorBridge
+
+            alg_cfg = getattr(self.algorithm, "settings", {})
+            self.predictor = SimulatorV2PredictorBridge(
+                online_adaptation=bool(alg_cfg.get("v2_online_adaptation", True)),
+                min_rho=float(alg_cfg.get("v2_min_rho", 0.40)),
+                use_basal_tdd_prior=bool(alg_cfg.get("v2_use_basal_prior", True)),
+                step_minutes=float(self.time_step),
+            )
+        else:
+            self.predictor = predictor
         self._predictor_history: List[Dict[str, float]] = []
         self._predictor_feature_columns: List[str] = [
             "glucose_actual_mgdl",
@@ -989,12 +1005,20 @@ class Simulator:
                     elif event.event_type == 'sensor_error':
                         glucose_to_algorithm = event.value
                     elif event.event_type == 'exercise':
-                        self.patient_model.start_exercise(event.value)
-                        # Schedule the end of the exercise
-                        end_event = StressEvent(start_time=current_time + event.duration, event_type='exercise_end')
-                        self.add_stress_event(end_event)
+                        start_ex = getattr(self.patient_model, 'start_exercise', None)
+                        ex_val = float(event.value) if (event.value is not None and np.isfinite(float(event.value))) else 0.0
+                        if callable(start_ex):
+                            start_ex(ex_val)
+                            end_event = StressEvent(start_time=current_time + event.duration, event_type='exercise_end')
+                            self.add_stress_event(end_event)
+                        else:
+                            trig = getattr(self.patient_model, 'trigger_event', None)
+                            if callable(trig):
+                                trig('exercise', ex_val)
                     elif event.event_type == 'exercise_end':
-                        self.patient_model.stop_exercise()
+                        stop_ex = getattr(self.patient_model, 'stop_exercise', None)
+                        if callable(stop_ex):
+                            stop_ex()
                     elif event.event_type == 'stress':
                         start_stress = getattr(self.patient_model, 'start_stress', None)
                         if callable(start_stress):
@@ -1186,7 +1210,11 @@ class Simulator:
             safety_reason = safety_result.get("safety_reason", "")
             safety_triggered = safety_result.get("safety_triggered", False)
 
-            pump_delivery = self.pump_model.deliver(delivered_insulin, step_minutes)
+            # Optional algorithm ceiling survives pump quantisation/noise.
+            # Omit the keyword for legacy algorithms and duck-typed pumps.
+            algorithm_ceiling = insulin_output.get('delivery_ceiling_units')
+            pump_options = {} if algorithm_ceiling is None else {'ceiling_units': float(algorithm_ceiling)}
+            pump_delivery = self.pump_model.deliver(delivered_insulin, step_minutes, **pump_options)
             delivered_insulin = pump_delivery.delivered_units
 
             if safety_triggered:
@@ -1250,7 +1278,7 @@ class Simulator:
                             basal_limit_units=basal_limit_units,
                         )
                         delivered_override = override_result["approved_insulin"]
-                        pump_delivery = self.pump_model.deliver(delivered_override, self.time_step)
+                        pump_delivery = self.pump_model.deliver(delivered_override, step_minutes, **pump_options)
                         delivered_insulin = pump_delivery.delivered_units
                         safety_level = override_result["safety_level"]
                         safety_actions = "; ".join(override_result["actions_taken"])
@@ -1357,6 +1385,9 @@ class Simulator:
                 current_time=float(current_time),
             )
             self._endpoint_time = float(current_time) + step_minutes
+            delivery_feedback = getattr(self.algorithm, "record_delivery", None)
+            if callable(delivery_feedback):
+                delivery_feedback(delivered_insulin, step_minutes)
 
             bolus_insulin_reported = insulin_output.get("bolus_insulin")
             if bolus_insulin_reported is None:

@@ -161,14 +161,14 @@ def apply_sensor_fault_model(
     step = float(t_min[1] - t_min[0]) if n > 1 else 5.0
     bg = df["bg_true_mgdl"].to_numpy(dtype=float)
 
-    # 1. Dead-time transport lag + first-order interstitial compartment
+    # 1. Dead-time transport lag + exact First-Order Hold (FOH) interstitial compartment
+    #    Solves tau * dG_ig/dt + G_ig = G_bg(t) exactly for piecewise-linear G_bg(t),
+    #    eliminating the O(dt/2) ramp phase error of zero-order Euler/ZOH stepping.
+    from iints.analysis.glycemic_math import exact_foh_first_order_filter
+
     lag_steps = int(round(sensor_spec.lag_minutes / step))
     bg_lagged = np.concatenate([np.full(min(lag_steps, n), bg[0]), bg[: max(0, n - lag_steps)]])
-    alpha = 1.0 - float(np.exp(-step / sensor_spec.isf_tau_minutes))
-    ig = np.empty(n, dtype=float)
-    ig[0] = bg_lagged[0]
-    for k in range(1, n):
-        ig[k] = ig[k - 1] + alpha * (bg_lagged[k] - ig[k - 1])
+    ig = exact_foh_first_order_filter(bg_lagged, step, float(sensor_spec.isf_tau_minutes))
 
     # 2. Stationary AR(1) sensor noise + systematic bias + linear/smooth drift
     noise = np.zeros(n, dtype=float)

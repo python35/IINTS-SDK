@@ -35,6 +35,7 @@ from iints.sdk2.reproducibility import derive_seed
 __all__ = [
     "PerturbationSpec",
     "DEFAULT_ROBUSTNESS_CONDITIONS",
+    "EXTENDED_MCU_ROBUSTNESS_CONDITIONS",
     "perturb_windows",
     "run_cgm_robustness_benchmark",
 ]
@@ -43,8 +44,8 @@ __all__ = [
 @dataclass(frozen=True)
 class PerturbationSpec:
     condition_id: str
-    family: Literal["clean", "dropout_locf", "sensor_noise", "sensor_delay"]
-    severity_value: float = 0.0  # minutes for dropout/delay; mg/dL SD for noise
+    family: Literal["clean", "dropout_locf", "sensor_noise", "sensor_delay", "compression_pisa"]
+    severity_value: float = 0.0  # minutes for dropout/delay; mg/dL for noise SD or PISA dip depth
     input_quality: Literal["complete", "locf_imputed", "degraded"] = "complete"
 
 
@@ -61,6 +62,11 @@ DEFAULT_ROBUSTNESS_CONDITIONS: tuple[PerturbationSpec, ...] = (
     PerturbationSpec("D_delay_15m", "sensor_delay", 15.0, "degraded"),
 )
 
+EXTENDED_MCU_ROBUSTNESS_CONDITIONS: tuple[PerturbationSpec, ...] = DEFAULT_ROBUSTNESS_CONDITIONS + (
+    PerturbationSpec("E_pisa_dip_25mgdl", "compression_pisa", 25.0, "degraded"),
+    PerturbationSpec("E_pisa_severe_40mgdl", "compression_pisa", 40.0, "degraded"),
+)
+
 
 def perturb_windows(
     X_clean: np.ndarray,
@@ -75,9 +81,11 @@ def perturb_windows(
     a reading was dropped and LOCF-imputed.
     """
     arr = np.asarray(X_clean, dtype=np.float64).copy()
-    if arr.ndim != 2:
-        raise ValueError(f"perturb_windows expects 2-D [N, L], got {arr.shape}")
-    n, L = arr.shape
+    if arr.ndim not in (2, 3):
+        raise ValueError(f"perturb_windows expects 2-D [N, L] or 3-D [N, L, C], got {arr.shape}")
+    is_3d = arr.ndim == 3
+    g_arr = arr[:, :, 0].copy() if is_3d else arr
+    n, L = g_arr.shape
     mask = np.ones((n, L), dtype=np.float64)
 
     if spec.family == "clean" or spec.severity_value <= 0.0:
@@ -86,9 +94,12 @@ def perturb_windows(
     if spec.family == "dropout_locf":
         drop_steps = min(L - 1, max(1, int(round(spec.severity_value / sample_interval_minutes))))
         anchor_col = L - 1 - drop_steps
-        arr[:, anchor_col + 1 :] = arr[:, anchor_col : anchor_col + 1]
+        g_arr[:, anchor_col + 1 :] = g_arr[:, anchor_col : anchor_col + 1]
         mask[:, anchor_col + 1 :] = 0.0
-        return arr, mask
+        if is_3d:
+            arr[:, :, 0] = g_arr
+            return arr, mask
+        return g_arr, mask
 
     if spec.family == "sensor_noise":
         rng = np.random.default_rng(derive_seed(seed, "cgm_robustness_noise", spec.condition_id))
@@ -99,14 +110,41 @@ def perturb_windows(
         noise[:, 0] = rng.normal(0.0, sd, size=n)
         for k in range(1, L):
             noise[:, k] = phi * noise[:, k - 1] + rng.normal(0.0, innov_sd, size=n)
-        return np.clip(arr + noise, 20.0, 600.0), mask
+        g_noisy = np.clip(g_arr + noise, 20.0, 600.0)
+        if is_3d:
+            arr[:, :, 0] = g_noisy
+            return arr, mask
+        return g_noisy, mask
 
     if spec.family == "sensor_delay":
         shift_steps = min(L - 1, max(1, int(round(spec.severity_value / sample_interval_minutes))))
-        delayed = np.empty_like(arr)
-        delayed[:, :shift_steps] = arr[:, 0:1]
-        delayed[:, shift_steps:] = arr[:, : L - shift_steps]
+        delayed = np.empty_like(g_arr)
+        delayed[:, :shift_steps] = g_arr[:, 0:1]
+        delayed[:, shift_steps:] = g_arr[:, : L - shift_steps]
+        if is_3d:
+            arr[:, :, 0] = delayed
+            return arr, mask
         return delayed, mask
+
+    if spec.family == "compression_pisa":
+        # Pressure-Induced Sensor Attenuation (PISA): rapid asymmetric negative compression dip
+        # over the final 15-20 minutes (4 samples @ 5m) with mild tissue-pressure jitter.
+        rng = np.random.default_rng(derive_seed(seed, "cgm_robustness_pisa", spec.condition_id))
+        dip_mgdl = float(spec.severity_value)
+        env = np.array([0.28, 0.68, 0.94, 1.00], dtype=np.float64)
+        k_pisa = min(L, len(env))
+        g_pisa = g_arr.copy()
+        jitter = rng.normal(0.0, max(0.8, 0.05 * dip_mgdl), size=(n, k_pisa))
+        scale_row = rng.uniform(0.85, 1.15, size=(n, 1))
+        g_pisa[:, L - k_pisa :] = np.clip(
+            g_pisa[:, L - k_pisa :] - scale_row * dip_mgdl * env[-k_pisa:][None, :] + jitter,
+            20.0,
+            600.0,
+        )
+        if is_3d:
+            arr[:, :, 0] = g_pisa
+            return arr, mask
+        return g_pisa, mask
 
     raise ValueError(f"Unsupported perturbation family '{spec.family}'")
 

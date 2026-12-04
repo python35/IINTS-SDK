@@ -160,14 +160,29 @@ class Medtronic780GEmulator(LegacyEmulator):
             self.state['velocity'] = velocity # Use provided velocity if no previous data
         self.state['previous_glucose'] = glucose
         
+        raw_pred_30min = glucose + self.state['velocity'] * self.behavior.plsg_window
+        ext_pred_30min = self.state.get('external_predicted_30min')
+        effective_velocity = self.state['velocity']
+        if ext_pred_30min is not None and np.isfinite(float(ext_pred_30min)):
+            predicted_30min = float(ext_pred_30min)
+            if abs((glucose + self.state['velocity'] * 30.0) - predicted_30min) > 15.0:
+                effective_velocity = (predicted_30min - glucose) / 30.0
+                reasoning.append(
+                    f"External physics-gated +30m forecast used ({predicted_30min:.1f} mg/dL)"
+                )
+            predicted_plgs = glucose + effective_velocity * self.behavior.plsg_window
+        else:
+            predicted_30min = glucose + self.state['velocity'] * 30.0
+            predicted_plgs = raw_pred_30min
+
         # --- 1. Initial Safety Check & PLGS (Predictive Low Glucose Suspend) ---
         should_suspend, suspend_reasons, safety_adjustment_factor = self._check_safety_constraints(
-            glucose, self.state['velocity'], insulin_on_board, carbs, current_time
+            glucose, effective_velocity, insulin_on_board, carbs, current_time
         )
         reasoning.extend(suspend_reasons)
         
-        if self.behavior.predictive_low_suspend and self.state['velocity'] < 0: # Only suspend if glucose is falling
-            predicted_glucose = glucose + self.state['velocity'] * self.behavior.plsg_window
+        if self.behavior.predictive_low_suspend and effective_velocity < 0: # Only suspend if glucose is falling
+            predicted_glucose = predicted_plgs
             if predicted_glucose < self.behavior.plsg_threshold:
                 action = 'suspend_insulin'
                 insulin_delivered = 0.0
@@ -189,7 +204,7 @@ class Medtronic780GEmulator(LegacyEmulator):
                                                   self.state['integral_term']))
             
             # Derivative term is based on glucose velocity (trend)
-            derivative_term = self.state['velocity']
+            derivative_term = effective_velocity
             
             # Calculate total PID output (insulin units per time_step)
             pid_insulin_correction = (
@@ -231,7 +246,7 @@ class Medtronic780GEmulator(LegacyEmulator):
             action=action,
             reasoning=reasoning,
             safety_overrides=safety_overrides,
-            predicted_glucose=glucose + self.state['velocity'] * 30,  # 30-min prediction (simplified)
+            predicted_glucose=predicted_30min,  # 30-min prediction
             confidence=0.90 # Higher confidence for a well-established pump
         )
         

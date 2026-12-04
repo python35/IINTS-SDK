@@ -9,7 +9,10 @@ from typing import Any, Dict, List, Union
 
 from iints.forecasting.models.base import WindowForecaster
 from iints.forecasting.models.gru import GRUGlucosePredictor
+from iints.forecasting.models.mini_tcn import MiniGlucoseTCNPredictor
 from iints.forecasting.models.persistence import PersistencePredictor
+from iints.forecasting.models.physio_tcn import CausalAttentionTCNPredictor
+from iints.forecasting.models.quantile_tcn import QuantileCQRTCNPredictor
 from iints.forecasting.models.ridge import RidgeCGMPredictor
 from iints.forecasting.models.tcn import TCNGlucosePredictor
 from iints.forecasting.schemas import BenchmarkTier, ModelRegistryEntry
@@ -102,4 +105,10 @@ class ForecastingModelRegistry:
             return GRUGlucosePredictor.from_checkpoint_dict(payload)
         if entry.architecture == "tcn":
             return TCNGlucosePredictor.from_checkpoint_dict(payload)
+        if entry.architecture == "atcn":
+            return CausalAttentionTCNPredictor.from_checkpoint_dict(payload)
+        if entry.architecture == "qctcn":
+            return QuantileCQRTCNPredictor.from_checkpoint_dict(payload)
+        if entry.architecture == "mini_tcn":
+            return MiniGlucoseTCNPredictor.from_checkpoint_dict(payload)
         raise NotImplementedError(f"Unsupported architecture '{entry.architecture}'.")

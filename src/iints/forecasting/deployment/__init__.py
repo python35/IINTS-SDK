@@ -6,6 +6,19 @@ from iints.forecasting.deployment.edge_worker import (
     create_jetson_worker_app,
     parse_tegrastats_line,
 )
+from iints.forecasting.deployment.mcu_export import (
+    export_mini_tcn_to_mcu,
+    extract_int8_mcu_packed_weights,
+    render_c99_int8_header,
+    render_rust_nostd_int8_module,
+)
+from iints.forecasting.deployment.mcu_uart_collector import (
+    audit_compiled_mcu_targets,
+    collect_mcu_uart_benchmark,
+    inspect_rlib_elf32_sections,
+    parse_mcu_uart_bench_stream,
+    probe_connected_mcu_ports,
+)
 from iints.forecasting.deployment.onnx_export import (
     ONNX_AVAILABLE,
     ORT_AVAILABLE,
@@ -30,4 +43,13 @@ __all__ = [
     "TegrastatsMonitor",
     "benchmark_edge_inference",
     "create_jetson_worker_app",
+    "extract_int8_mcu_packed_weights",
+    "render_c99_int8_header",
+    "render_rust_nostd_int8_module",
+    "export_mini_tcn_to_mcu",
+    "probe_connected_mcu_ports",
+    "parse_mcu_uart_bench_stream",
+    "collect_mcu_uart_benchmark",
+    "inspect_rlib_elf32_sections",
+    "audit_compiled_mcu_targets",
 ]
