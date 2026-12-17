@@ -271,9 +271,9 @@ class SensorModel:
             "dropout_remaining_steps": self._dropout_remaining_steps,
             "compression_remaining_steps": self._compression_remaining_steps,
             "compression_offset": self._compression_offset,
-            "history": self._history,
-            "rng_state": self._rng.bit_generator.state,
-            "initial_rng_state": self._initial_rng_state,
+            "history": [(float(t), float(g)) for t, g in self._history],
+            "rng_state": copy.deepcopy(self._rng.bit_generator.state),
+            "initial_rng_state": copy.deepcopy(self._initial_rng_state),
         }
 
     def set_state(self, state: Dict[str, Any]) -> None:
@@ -380,9 +380,13 @@ class SensorModel:
             normalized_history.append((timestamp, glucose))
         self._history = normalized_history
         if "rng_state" in state:
-            self._rng.bit_generator.state = state["rng_state"]
+            self._rng.bit_generator.state = copy.deepcopy(state["rng_state"])
         if "initial_rng_state" in state:
             self._initial_rng_state = copy.deepcopy(state["initial_rng_state"])
+
+    def reseed_rng(self, seed: Any) -> None:
+        """Assign an independent stochastic RNG stream while preserving physical sensor state at `t_0`."""
+        self._rng = np.random.default_rng(seed)
 
 
 def _normalize_step_window(value: int | Tuple[int, int] | list[int]) -> Tuple[int, int]:
@@ -661,3 +665,7 @@ class PumpModel:
             self._initial_rng_state = copy.deepcopy(state["initial_rng_state"])
         if "rng_state" in state:
             self._rng.bit_generator.state = copy.deepcopy(state["rng_state"])
+
+    def reseed_rng(self, seed: Any) -> None:
+        """Assign an independent stochastic RNG stream for Monte Carlo / IPE branching."""
+        self._rng = np.random.default_rng(seed)

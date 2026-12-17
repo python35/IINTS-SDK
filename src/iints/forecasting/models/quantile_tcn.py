@@ -274,7 +274,7 @@ class QuantileCQRTCNPredictor(WindowForecaster):
 
         # Tune optional Kovatchev risk-aversion mix strictly on X_val / y_val (never on test!)
         self.optimal_hypo_aversion = 0.0
-        if has_val and X_val is not None and y_val is not None:
+        if has_val and X_val is not None and y_val is not None and y_va is not None:
             q_va = self.predict_quantiles(X_val)
             best_score = float("inf")
             best_lam = 0.0
@@ -368,12 +368,13 @@ class QuantileCQRTCNPredictor(WindowForecaster):
         lw_t = lw_t / lw_t.mean()
         kappa = float(self.pinball_smoothing)
 
+        x_v_t: Optional[Any] = None
+        last_v_t: Optional[Any] = None
+        y_v_t: Optional[Any] = None
         if z_va is not None and last_va is not None and y_va is not None:
             x_v_t = torch.tensor(z_va, dtype=torch.float32, device=dev)
             last_v_t = torch.tensor(last_va, dtype=torch.float32, device=dev)
             y_v_t = torch.tensor(y_va, dtype=torch.float32, device=dev)
-        else:
-            x_v_t = last_v_t = y_v_t = None
 
         n = len(z_tr)
         best_val = math.inf
@@ -653,8 +654,8 @@ class QuantileCQRTCNPredictor(WindowForecaster):
         ks = int(w["b1_w1"].shape[2])
         se_mid = int(w["se1_b1"].shape[0])
         d_a, d_b = self.dilations
-        mean_f = float(self.scaler.mean_)
-        std_f = float(self.scaler.std_)
+        mean_f = float(self.scaler.mean_mgdl)
+        std_f = float(self.scaler.std_mgdl)
         s_scale = float(self.step_scale)
         d_scale = float(self.delta_scale)
 

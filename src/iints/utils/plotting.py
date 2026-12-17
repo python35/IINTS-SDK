@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Iterable, List, Optional
+import warnings
 
 
 IINTS_BLUE = "#00798c"
@@ -17,21 +18,16 @@ def apply_plot_style(
     palette: Optional[Iterable[str]] = None,
 ) -> List[str]:
     """
-    Apply IINTS paper-ready plotting defaults (Matplotlib/Seaborn).
+    Apply IINTS paper-ready plotting defaults (Matplotlib, with optional Seaborn/SciencePlots).
 
     Returns the palette used.
     """
     try:
+        from cycler import cycler
         import matplotlib as mpl
         import matplotlib.pyplot as plt
-        import seaborn as sns
-        try:
-            import scienceplots  # noqa: F401
-            plt.style.use(["science", "nature", "no-latex"])
-        except ImportError:
-            pass  # Fall back to the standard Seaborn-backed style below.
-    except Exception as exc:  # pragma: no cover - optional dependency
-        raise ImportError("Plot styling requires matplotlib and seaborn.") from exc
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise ImportError("Plot styling requires matplotlib.") from exc
 
     colors = list(
         palette
@@ -39,8 +35,36 @@ def apply_plot_style(
         else [IINTS_BLUE, IINTS_RED, IINTS_ORANGE, IINTS_TEAL, IINTS_NAVY, IINTS_GOLD]
     )
 
-    # Override specific properties for clinical/AGP output
-    sns.set_theme(context="paper", style="whitegrid", palette=colors, font_scale=font_scale)
+    sns_applied = False
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        try:
+            import scienceplots  # noqa: F401
+
+            plt.style.use(["science", "nature", "no-latex"])
+        except Exception:
+            pass
+        try:
+            import seaborn as sns
+
+            sns.set_theme(context="paper", style="whitegrid", palette=colors, font_scale=font_scale)
+            sns_applied = True
+        except Exception:
+            sns_applied = False
+
+    if not sns_applied:
+        mpl.rcParams.update(
+            {
+                "axes.facecolor": "white",
+                "figure.facecolor": "white",
+                "axes.grid": True,
+                "grid.color": "#e5e7eb",
+                "grid.alpha": 0.7,
+                "axes.prop_cycle": cycler(color=colors),
+                "font.size": 10.0 * float(font_scale),
+            }
+        )
+
     mpl.rcParams.update(
         {
             "figure.dpi": dpi,

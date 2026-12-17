@@ -34,6 +34,21 @@ from iints.forecasting.models.bundled_mcu_v2_weights import (
     load_bundled_mini_tcn,
     load_bundled_v2_physics_gated_forecaster,
 )
+from iints.forecasting.models.symbolic_microdynamics import (
+    SYMBOLIC_HORIZONS_MINUTES,
+    ANiveauCGM25Predictor,
+    PhysioSafePredictiveShieldQ18,
+    PredictiveSafetyShieldQ18,
+    Symbolic11pPredictor,
+    SymbolicContext133pPredictor,
+    SymbolicSparse61pPredictor,
+    audit_symbolic_scientific_validity,
+    c99_physio_safe_shield_step,
+    c99_predictive_safety_shield_step,
+    extract_causal_a_niveau_features25,
+    symbolic_context_stream_series,
+    symbolic_stream_series,
+)
 
 __all__ = [
     "TORCH_AVAILABLE",
@@ -61,4 +76,17 @@ __all__ = [
     "FROZEN_CHECKPOINT_SHA256",
     "load_bundled_mini_tcn",
     "load_bundled_v2_physics_gated_forecaster",
+    "SYMBOLIC_HORIZONS_MINUTES",
+    "Symbolic11pPredictor",
+    "SymbolicSparse61pPredictor",
+    "SymbolicContext133pPredictor",
+    "ANiveauCGM25Predictor",
+    "PredictiveSafetyShieldQ18",
+    "PhysioSafePredictiveShieldQ18",
+    "c99_predictive_safety_shield_step",
+    "c99_physio_safe_shield_step",
+    "audit_symbolic_scientific_validity",
+    "symbolic_stream_series",
+    "symbolic_context_stream_series",
+    "extract_causal_a_niveau_features25",
 ]

@@ -2267,6 +2267,37 @@ tbody tr:hover td {
   margin: 0;
 }
 
+.remote-interval-box {
+  margin: 12px 0;
+  padding: 12px 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: var(--radius);
+}
+
+.remote-grid-preview {
+  margin: 10px 0 6px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 0.77rem;
+  color: var(--navy);
+}
+
+.remote-trt-check {
+  align-self: end;
+  padding-bottom: 6px;
+}
+
+.remote-analysis-box {
+  margin: 14px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
 .chart-tab-bar {
   display: flex;
   gap: 6px;
@@ -2821,4 +2852,221 @@ progress::-webkit-progress-value { transition: width 240ms ease; }
   .nav-item.is-active {
     forced-color-adjust: auto;
   }
+}
+
+/* MedGemma 2 Results Visual Digest & Grounded Briefing Studio */
+.medgemma-studio {
+  margin: 1rem 0 1.35rem;
+  padding: 1.05rem 1.15rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.medgemma-studio-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.medgemma-studio-header h3 {
+  margin: 0.15rem 0 0.2rem;
+  font-size: 1.05rem;
+}
+
+.medgemma-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.medgemma-lang-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.medgemma-question-row input {
+  width: 100%;
+}
+
+.medgemma-visual-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.25fr) minmax(250px, 1fr);
+  gap: 0.85rem;
+}
+
+@media (max-width: 960px) {
+  .medgemma-visual-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.medgemma-visual-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+  padding: 0.75rem 0.85rem;
+}
+
+.medgemma-card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.84rem;
+}
+
+.medgemma-card-title span {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.medgemma-visual-card svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.medgemma-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  border: 1px solid var(--line);
+}
+
+.medgemma-badge.good {
+  background: var(--success-soft);
+  color: var(--success);
+  border-color: #b7e1cc;
+}
+
+.medgemma-badge.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: #edd59f;
+}
+
+.medgemma-badge.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: #ebc2be;
+}
+
+.medgemma-keyframes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.medgemma-chip {
+  font-size: 0.78rem;
+  padding: 0.28rem 0.62rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.medgemma-chip:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.medgemma-chip.kind-nadir {
+  border-left: 3px solid var(--danger);
+}
+
+.medgemma-chip.kind-peak {
+  border-left: 3px solid var(--warning);
+}
+
+.medgemma-chip.kind-meal {
+  border-left: 3px solid var(--blue);
+}
+
+.medgemma-chip.kind-safety {
+  border-left: 3px solid var(--success);
+}
+
+.medgemma-narrative-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+  padding: 0.9rem 1rem;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.medgemma-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.65rem;
+}
+
+.medgemma-headline {
+  margin: 0 0 0.45rem;
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.medgemma-exec-summary {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.medgemma-phase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+
+.medgemma-phase-card {
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.84rem;
+}
+
+.medgemma-phase-card h4 {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.medgemma-phase-card p {
+  margin: 0.22rem 0;
+  line-height: 1.42;
+}
+
+.medgemma-checks-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+  color: var(--ink-secondary);
+}
+
+.medgemma-checks-list li {
+  margin-bottom: 0.25rem;
 }

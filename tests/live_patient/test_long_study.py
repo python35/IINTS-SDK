@@ -113,7 +113,7 @@ def test_run_edge_long_study_writes_nested_outputs(monkeypatch, tmp_path: Path) 
     output_root = Path(outputs["output_dir"])
     assert output_root.is_dir()
     assert outputs["completed_runs"] == 12
-    assert outputs["scratch_dir"].endswith("scratch_stage/long_study")
+    assert Path(outputs["scratch_dir"]).as_posix().endswith("scratch_stage/long_study")
     assert seen_run_dirs
     assert all("scratch_stage" in str(path) for path in seen_run_dirs)
     assert (output_root / "protocol" / "edge_long_study.resolved.yaml").is_file()

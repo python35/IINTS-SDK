@@ -135,3 +135,21 @@ def test_plotly_dependency_error_is_actionable(monkeypatch: pytest.MonkeyPatch) 
 
     with pytest.raises(RuntimeError, match="requires Plotly"):
         _plotly_graph_objects()
+
+
+def test_genomics_engine_includes_alphagenome_context_without_scalar() -> None:
+    known = GenomicsEngine.evaluate_mutation("INSR", "V938M")
+    assert known["alphagenome_context"] is not None
+    assert known["alphagenome_context"]["gene_symbol"] == "INSR"
+    assert known["alphagenome_context"]["supports_quantitative_functional_scalar"] is False
+
+    reg = GenomicsEngine.evaluate_regulatory_variant(
+        "INS",
+        "chr11:2160494:C>T",
+        offline=True,
+    )
+    assert reg["scalar"] is None
+    assert reg["supported"] is False
+    assert reg["physiological_simulation_allowed"] is False
+    assert reg["evidence_type"] == "alphagenome_regulatory_context_only"
+    assert reg["atlas_url"].startswith("https://deepmind.google.com/science/alphagenome/atlas?")

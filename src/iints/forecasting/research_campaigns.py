@@ -1200,14 +1200,15 @@ def _build_multihorizon_matched_splits(
         wspec_h = WindowSpec.from_intervals(history_minutes=60, prediction_horizon_minutes=h, sample_interval_minutes=5.0)
         for sp_name in ("train", "test"):
             lookup[(sp_name, h)] = {}
-        for (subj, sp_name), grp in canonical_mv.groupby(["subject_id", "source_split"], sort=True):
-            sw_h = _extract_multivariate_stream_windows(grp, str(subj), wspec_h, ())
+        for grp_key, grp in canonical_mv.groupby(["subject_id", "source_split"], sort=True):
+            subj_k, sp_k = grp_key if isinstance(grp_key, tuple) else (grp_key, "train")
+            sw_h = _extract_multivariate_stream_windows(grp, str(subj_k), wspec_h, ())
             if len(sw_h) == 0:
                 continue
-            mp = lookup[(str(sp_name), h)]
+            mp = lookup[(str(sp_k), h)]
             ots_ns = sw_h.origin_ts.astype("datetime64[ns]").astype(np.int64)
             for idx_k in range(len(sw_h)):
-                mp[(str(subj), int(ots_ns[idx_k]))] = (float(sw_h.y[idx_k]), sw_h.target_ts[idx_k])
+                mp[(str(subj_k), int(ots_ns[idx_k]))] = (float(sw_h.y[idx_k]), sw_h.target_ts[idx_k])
 
     def _align_split(sw_max: SplitWindows, source_split_key: str) -> Dict[str, Any]:
         if len(sw_max) == 0:

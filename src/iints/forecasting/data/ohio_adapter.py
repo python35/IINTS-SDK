@@ -329,23 +329,42 @@ def load_carelink_benchmark_dataset(
     csv_path: Union[str, Path],
     *,
     test_fraction: float = 0.20,
+    embargo_minutes: float = 180.0,
 ) -> Tuple[pd.DataFrame, DataQualityReport]:
-    """Load a local CareLink CSV into the canonical schema with a chronological train/test cut."""
+    """Load a local CareLink CSV into the canonical schema with a chronological train/test cut + embargo."""
     from iints.analysis.carelink_sections import build_timeline, read_sections
 
     p = Path(csv_path)
-    tl = build_timeline(read_sections(p), fill_gaps=False)
-    obs = tl[tl["glucose"].notna()].sort_values("timestamp_dt").reset_index(drop=True)
-    cut_idx = int(len(obs) * (1.0 - test_fraction))
+    tl = build_timeline(read_sections(p), auto_basal_mode="causal_programmed", fill_gaps=False)
+    obs = tl[tl["glucose"].notna()].sort_values("timestamp_dt", kind="mergesort").reset_index(drop=True)
+    cut_idx = max(1, int(len(obs) * (1.0 - test_fraction)))
+    train_obs = obs.iloc[:cut_idx]
+    if embargo_minutes > 0.0 and not train_obs.empty and cut_idx < len(obs):
+        min_test_ts = train_obs["timestamp_dt"].iloc[-1] + pd.to_timedelta(float(embargo_minutes), unit="m")
+        test_obs = obs.iloc[cut_idx:]
+        purged_test = test_obs[test_obs["timestamp_dt"] >= min_test_ts]
+        # Fall back only on tiny toy unit-test fixtures shorter than the 3h embargo span
+        if len(purged_test) >= 13:
+            test_obs = purged_test
+    else:
+        test_obs = obs.iloc[cut_idx:]
+
+    kept = pd.concat(
+        [
+            train_obs.assign(_split="train"),
+            test_obs.assign(_split="test"),
+        ],
+        ignore_index=True,
+    )
     file_hash = sha256_file(p)[:16]
     prov = f"carelink_csv:{p.name}:sha256={file_hash}"
 
     raw_df = pd.DataFrame(
         {
             "subject_id": "carelink_subject_01",
-            "raw_ts": obs["timestamp_dt"].astype(str).to_numpy(),
-            "raw_val": obs["glucose"].to_numpy(dtype=float),
-            "source_split": np.where(np.arange(len(obs)) < cut_idx, "train", "test"),
+            "raw_ts": kept["timestamp_dt"].astype(str).to_numpy(),
+            "raw_val": kept["glucose"].to_numpy(dtype=float),
+            "source_split": kept["_split"].to_numpy(),
             "source_provenance": prov,
         }
     )

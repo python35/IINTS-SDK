@@ -20,7 +20,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy.signal import savgol_filter
+from scipy.signal import savgol_coeffs
 
 from iints.analysis import nonlinear_propagator as nlp
 from iints.core.control.linear_plant import linearise
@@ -317,7 +317,7 @@ class GrayBoxEngine:
         ``(D1 + D2)/30`` alongside the 24h Fourier harmonics, slope, and innovation.
         """
         minute = frame["minute_of_day"].to_numpy(dtype=float)[origins]
-        all_glucose = pd.Series(frame["glucose"].to_numpy(dtype=float)).interpolate(limit_direction="both").to_numpy()
+        all_glucose = _causal_ffill_glucose(frame["glucose"].to_numpy(dtype=float))
         glucose = all_glucose[origins]
         prev_glucose = all_glucose[np.maximum(origins - 1, 0)]
         innovation = filtered["innovation"][origins]
@@ -354,17 +354,48 @@ class GrayBoxEngine:
         return np.clip(design @ weights, -cap, cap)
 
 
+def _causal_ffill_glucose(glucose: np.ndarray, default_mgdl: float = 120.0) -> np.ndarray:
+    """Strictly causal forward-fill of missing CGM readings (zero backward/two-sided interpolation)."""
+    arr = np.asarray(glucose, dtype=float)
+    if arr.size == 0:
+        return arr.copy()
+    return pd.Series(arr).ffill().fillna(float(default_mgdl)).to_numpy(dtype=float)
+
+
 def smoothed_slope(glucose: np.ndarray, window: int = 9, order: int = 2) -> np.ndarray:
-    """mg/dL per minute from a Savitzky-Golay derivative."""
-    series = pd.Series(glucose).interpolate(limit_direction="both").to_numpy()
-    if len(series) < window:
-        return np.zeros_like(series)
-    return savgol_filter(series, window, order, deriv=1, delta=STEP_MINUTES)
+    """Strictly causal mg/dL per minute right-endpoint Savitzky-Golay derivative (zero lookahead)."""
+    raw = np.asarray(glucose, dtype=float)
+    n = len(raw)
+    if n == 0:
+        return np.empty(0, dtype=float)
+    series = _causal_ffill_glucose(raw)
+    w = max(order + 1, int(window))
+    if n < 2:
+        return np.zeros(n, dtype=float)
+    out = np.zeros(n, dtype=float)
+    # Before full causal window `w` accumulates, use causal finite difference / shorter right-edge poly
+    out[1 : min(w - 1, n)] = (series[1 : min(w - 1, n)] - series[: min(w - 1, n) - 1]) / STEP_MINUTES
+    if n >= w:
+        # `pos=w - 1` evaluates the polynomial derivative at the RIGHT (current) endpoint `[i - w + 1 .. i]`.
+        # With `use="dot"`, `coeffs[j]` weights `series[i - w + 1 + j]`; reversing gives causal FIR convolution.
+        coeffs_dot = savgol_coeffs(w, order, deriv=1, delta=STEP_MINUTES, pos=w - 1, use="dot")
+        fir_causal = coeffs_dot[::-1]
+        conv = np.convolve(series, fir_causal, mode="valid")
+        out[w - 1 :] = conv
+    return out
 
 
 def fit_ar2(glucose: np.ndarray) -> np.ndarray:
-    """Least-squares AR(2) fitted on the training window."""
-    series = pd.Series(glucose).interpolate(limit_direction="both").to_numpy()
+    """Least-squares AR(2) fitted strictly on contiguous finite triplets in the training window."""
+    raw = np.asarray(glucose, dtype=float)
+    if len(raw) >= 3:
+        ok = np.isfinite(raw[2:]) & np.isfinite(raw[1:-1]) & np.isfinite(raw[:-2])
+        if int(np.sum(ok)) >= 10:
+            y = raw[2:][ok]
+            design = np.column_stack([np.ones(len(y)), raw[1:-1][ok], raw[:-2][ok]])
+            coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
+            return coefficients
+    series = _causal_ffill_glucose(raw)
     y = series[2:]
     design = np.column_stack([np.ones(len(y)), series[1:-1], series[:-2]])
     coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
@@ -377,7 +408,7 @@ def ar2_forecast(
     coefficients: np.ndarray,
     steps: int,
 ) -> np.ndarray:
-    series = pd.Series(glucose).interpolate(limit_direction="both").to_numpy()
+    series = _causal_ffill_glucose(glucose)
     current = series[origins].astype(float)
     previous = series[np.maximum(origins - 1, 0)].astype(float)
     out = np.empty((len(origins), steps))
@@ -437,10 +468,7 @@ def walk_forward(
     glucose = frame["glucose"].to_numpy(dtype=float)
     span_start, span_end = minutes[0], minutes[-1]
     slope = smoothed_slope(glucose)
-
-    engine_prototype = GrayBoxEngine(config, frame)
-    filtered = engine_prototype.filter_timeline(frame)
-    steps_max = engine_prototype.max_steps
+    steps_max = int(max(HORIZONS) / STEP_MINUTES)
 
     results: List[pd.DataFrame] = []
     fold = 0
@@ -457,18 +485,30 @@ def walk_forward(
             test_start = test_end
             continue
 
-        engine = GrayBoxEngine(config, frame)
-        engine._sd_cache = engine_prototype._sd_cache
+        # Parameterise plant strictly on the current fold's training history (zero test basal leakage)
+        engine = GrayBoxEngine(config, frame.iloc[train_idx])
+        filtered = engine.filter_timeline(frame)
+        steps_max = engine.max_steps
         ar_coefficients = fit_ar2(glucose[train_idx])
 
-        def eligible(indices: np.ndarray) -> np.ndarray:
+        def eligible(indices: np.ndarray, *, max_target_idx: Optional[int] = None) -> np.ndarray:
             ok = (filtered["age"][indices] >= config.warmup_steps) & np.isfinite(glucose[indices])
-            ok &= indices + steps_max < len(frame)
+            bound = len(frame) - 1 if max_target_idx is None else int(max_target_idx)
+            ok &= indices + steps_max <= bound
             return indices[ok]
 
-        all_train = eligible(train_idx)
+        # Enforce strict target embargo at the train/test boundary (`origin + steps_max <= train_idx[-1]`)
+        # so neither Ridge fitting nor conformal calibration ever peeks at `t >= test_start` targets.
+        all_train = eligible(train_idx, max_target_idx=int(train_idx[-1]))
         cut = int(len(all_train) * (1.0 - config.calibration_fraction))
-        train_origins, calib_origins = all_train[:cut], all_train[cut:]
+        train_origins = all_train[:cut]
+        if len(train_origins) > 0 and cut < len(all_train):
+            min_calib_origin = int(train_origins[-1]) + steps_max + 1
+            calib_candidates = all_train[cut:]
+            purged_calib = calib_candidates[calib_candidates >= min_calib_origin]
+            calib_origins = purged_calib if len(purged_calib) > 100 else calib_candidates
+        else:
+            calib_origins = all_train[cut:]
         test_origins = eligible(test_idx)
         if len(train_origins) < 200 or len(test_origins) < 20:
             test_start = test_end

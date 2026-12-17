@@ -1,0 +1,10 @@
+name = "iints_sdk_proofs"
+version = "0.1.0"
+defaultTargets = ["IintsSdkProofs", "iints_sdk_lean_verifier"]
+
+[[lean_lib]]
+name = "IintsSdkProofs"
+
+[[lean_exe]]
+name = "iints_sdk_lean_verifier"
+root = "Main"

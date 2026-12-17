@@ -28,8 +28,10 @@ COMMAND_DOMAINS = (
             "iints presets list",
             "iints run --preset baseline_t1d --dry-run",
             "iints run-study --help",
+            "iints interop list-couplings",
+            "iints interop oref-enact --help",
         ),
-        "Run inspectable virtual-patient protocols and reproducible comparison studies.",
+        "Run inspectable virtual-patient protocols, external simulator/OpenAPS couplings, and comparison studies.",
     ),
     CommandDomain(
         "Models and physiology",

@@ -106,9 +106,10 @@ venv/
 .pytest_tmp_short/
 .pytest_gate_tmp/
 
-# Embedded Rust crate build output
+# Embedded Rust crate & Lean 4 build output
 deploy/mcu_nostd/target/
 deploy/mcu_nostd/**/target/
+formal/**/.lake/
 
 # Documentation Build Output
 docssphinx/_build/

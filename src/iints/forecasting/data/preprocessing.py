@@ -18,6 +18,14 @@ class TrainOnlyStandardScaler:
     std_mgdl: float = 1.0
     is_fitted: bool = False
 
+    @property
+    def mean_(self) -> float:
+        return self.mean_mgdl
+
+    @property
+    def std_(self) -> float:
+        return self.std_mgdl
+
     def fit(self, x_train_fit: np.ndarray) -> "TrainOnlyStandardScaler":
         arr = np.asarray(x_train_fit, dtype=float)
         if arr.size == 0 or not np.all(np.isfinite(arr)):

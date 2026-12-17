@@ -384,7 +384,7 @@ def test_edge_study_snapshot_invokes_snapshotter(monkeypatch, tmp_path) -> None:
     )
 
     assert result.exit_code == 0
-    assert str(captured["input_dir"]).endswith("results/long_study")
+    assert Path(str(captured["input_dir"])).as_posix().endswith("results/long_study")
     assert "study_snapshot.tar.gz" in result.stdout
 
 
@@ -413,7 +413,7 @@ def test_edge_study_export_invokes_exporter(monkeypatch, tmp_path) -> None:
     )
 
     assert result.exit_code == 0
-    assert str(captured["output"]).endswith("results/long_study_export.zip")
+    assert Path(str(captured["output"])).as_posix().endswith("results/long_study_export.zip")
     assert "long_study_export.zip" in result.stdout
 
 

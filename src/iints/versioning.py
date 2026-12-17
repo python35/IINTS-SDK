@@ -184,12 +184,14 @@ def installed_sdk_environment() -> dict[str, Any]:
         cli_path = shutil.which("iints")
     cli_shebang: str | None = None
     cli_matches_python: bool | None = None
-    if cli_path and os.name != "nt":
+    if cli_path:
         try:
-            first_line = Path(cli_path).read_text(encoding="utf-8", errors="ignore").splitlines()[0]
-            if first_line.startswith("#!"):
+            with Path(cli_path).open("rb") as handle:
+                head = handle.read(512)
+            if head.startswith(b"#!"):
+                first_line = head.decode("utf-8", errors="ignore").splitlines()[0]
                 cli_shebang = first_line[2:].strip()
-                if cli_shebang.startswith("/"):
+                if cli_shebang and (cli_shebang.startswith("/") or Path(cli_shebang).is_absolute()):
                     # Do not resolve virtual-environment symlinks: two environments
                     # may share the same base interpreter but have different packages.
                     cli_matches_python = Path(cli_shebang).absolute() == Path(sys.executable).absolute()

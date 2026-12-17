@@ -28,7 +28,9 @@ __all__ = [
     "TransportMode",
     "ComputeSecurityError",
     "ForecastingJobParams",
+    "TemporalIntervalJobParams",
     "EdgeBenchmarkJobParams",
+    "ScientificCampaignJobParams",
     "Sdk2JobParams",
     "ResearchPlanJobParams",
     "RemoteExperimentSpec",
@@ -64,6 +66,8 @@ JobStatus = Literal[
 PermittedJobType = Literal[
     "forecasting_study",
     "forecasting_baselines",
+    "temporal_interval_study",
+    "scientific_campaign",
     "edge_benchmark",
     "sdk2_experiment",
     "research_plan",
@@ -122,7 +126,10 @@ class ForecastingJobParams(BaseModel):
         description="Named server-registered dataset alias (e.g. 'ohiot1dm_official'), avoiding raw host paths.",
     )
     virtual_subjects: int = Field(default=12, ge=2, le=200)
+    history_minutes: int = Field(default=60, ge=15, le=360)
     prediction_horizon_minutes: int = Field(default=30, ge=5, le=180)
+    sample_interval_minutes: float = Field(default=5.0, gt=0.5, le=30.0)
+    conformal_alpha: float = Field(default=0.10, gt=0.01, lt=0.50)
     seeds: Tuple[int, ...] = (11, 23, 42)
     gru_hidden_size: int = Field(default=32, ge=4, le=256)
     tcn_channels: int = Field(default=16, ge=4, le=256)
@@ -157,6 +164,83 @@ class ForecastingJobParams(BaseModel):
         return validate_safe_identifier(v, "remote_dataset_key")
 
 
+class TemporalIntervalJobParams(BaseModel):
+    """Factorial multi-horizon, lookback-window & sampling-cadence research specification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset: Literal["iints_virtual", "ohiot1dm", "carelink"] = "iints_virtual"
+    remote_dataset_key: Optional[str] = None
+    virtual_subjects: int = Field(default=8, ge=2, le=200)
+    horizons_minutes: Tuple[int, ...] = (15, 30, 45, 60, 90)
+    history_minutes_list: Tuple[int, ...] = (60,)
+    sample_intervals_minutes: Tuple[float, ...] = (5.0,)
+    architectures: Tuple[Literal["persistence", "ridge", "gru", "tcn"], ...] = (
+        "persistence",
+        "ridge",
+        "gru",
+        "tcn",
+    )
+    seeds: Tuple[int, ...] = (11, 23, 42)
+    conformal_alpha: float = Field(default=0.10, gt=0.01, lt=0.50)
+    gru_hidden_size: int = Field(default=32, ge=4, le=256)
+    tcn_channels: int = Field(default=16, ge=4, le=256)
+    tcn_kernel_size: int = Field(default=3, ge=2, le=7)
+    learning_rate: float = Field(default=1e-3, gt=1e-6, le=1e-1)
+    batch_size: int = Field(default=64, ge=8, le=1024)
+    max_epochs: int = Field(default=30, ge=1, le=300)
+    early_stopping_patience: int = Field(default=7, ge=2, le=50)
+    backend: Literal["auto", "torch", "numpy"] = "auto"
+    device: Literal["auto", "cuda", "cpu"] = "auto"
+    export_edge: bool = True
+    compile_tensorrt_fp16: bool = True
+    edge_warmup_runs: int = Field(default=20, ge=1, le=500)
+    edge_benchmark_runs: int = Field(default=150, ge=10, le=5000)
+
+    @field_validator("horizons_minutes")
+    @classmethod
+    def _check_horizons(cls, v: Sequence[int]) -> Tuple[int, ...]:
+        tup = tuple(sorted({int(x) for x in v}))
+        if not tup or len(tup) > 10:
+            raise ValueError("horizons_minutes must contain between 1 and 10 unique horizons.")
+        if any(x < 5 or x > 180 for x in tup):
+            raise ValueError("Each horizon in horizons_minutes must lie in [5, 180] minutes.")
+        return tup
+
+    @field_validator("history_minutes_list")
+    @classmethod
+    def _check_histories(cls, v: Sequence[int]) -> Tuple[int, ...]:
+        tup = tuple(sorted({int(x) for x in v}))
+        if not tup or len(tup) > 6:
+            raise ValueError("history_minutes_list must contain between 1 and 6 unique lookback lengths.")
+        if any(x < 15 or x > 360 for x in tup):
+            raise ValueError("Each lookback in history_minutes_list must lie in [15, 360] minutes.")
+        return tup
+
+    @field_validator("sample_intervals_minutes")
+    @classmethod
+    def _check_cadences(cls, v: Sequence[float]) -> Tuple[float, ...]:
+        tup = tuple(sorted({float(x) for x in v}))
+        if not tup or len(tup) > 4:
+            raise ValueError("sample_intervals_minutes must contain between 1 and 4 unique cadences.")
+        if any(x < 1.0 or x > 30.0 for x in tup):
+            raise ValueError("Each cadence in sample_intervals_minutes must lie in [1.0, 30.0] minutes.")
+        return tup
+
+    @field_validator("seeds")
+    @classmethod
+    def _check_seeds(cls, v: Sequence[int]) -> Tuple[int, ...]:
+        tup = tuple(int(s) for s in v)
+        if not tup or len(tup) > 20 or any(s < 0 or s > 2**31 - 1 for s in tup):
+            raise ValueError("seeds must contain 1..20 valid non-negative 31-bit integers.")
+        return tup
+
+    @field_validator("remote_dataset_key")
+    @classmethod
+    def _check_ds_key(cls, v: Optional[str]) -> Optional[str]:
+        return validate_safe_identifier(v, "remote_dataset_key") if v is not None else None
+
+
 class EdgeBenchmarkJobParams(BaseModel):
     """Parameters for standalone GPU/TensorRT/ONNX `edge_benchmark` jobs."""
 
@@ -175,6 +259,38 @@ class EdgeBenchmarkJobParams(BaseModel):
     warmup_runs: int = Field(default=50, ge=5, le=500)
     benchmark_runs: int = Field(default=300, ge=20, le=5000)
     parity_tolerance_mgdl: float = Field(default=0.05, gt=1e-5, le=2.0)
+
+
+class ScientificCampaignJobParams(BaseModel):
+    """Schema-validated multi-round OhioT1DM scientific campaign parameters."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    round_name: Literal[
+        "round1_conformal_calibration",
+        "round2_risk_loss_and_atcn",
+        "round3_multivariate_pkpd_ablation",
+        "round4_patient_personalization",
+        "round5_real_fault_robustness_and_trt_fp16",
+        "round6_quantile_cqr_and_hypo_alert",
+        "round7_mini_neural_pareto_distillation",
+        "round8_fault_hardened_int8_mcu",
+        "round9_dual_head_physics_gate_and_episode_replay",
+    ] = "round1_conformal_calibration"
+    dataset: Literal["iints_virtual", "ohiot1dm", "carelink"] = "ohiot1dm"
+    remote_dataset_key: Optional[str] = "ohiot1dm"
+    virtual_subjects: int = Field(default=6, ge=2, le=50)
+    horizons_minutes: Tuple[int, ...] = (15, 30, 60, 90)
+    seeds: Tuple[int, ...] = (42, 59, 76)
+    max_epochs: int = Field(default=20, ge=1, le=200)
+    batch_size: int = Field(default=1024, ge=8, le=2048)
+    learning_rate: float = Field(default=0.002, gt=1e-6, le=1e-1)
+    device: Literal["auto", "cuda", "cpu"] = "auto"
+
+    @field_validator("remote_dataset_key")
+    @classmethod
+    def _check_key(cls, v: Optional[str]) -> Optional[str]:
+        return validate_safe_identifier(v, "remote_dataset_key") if v is not None else None
 
 
 class Sdk2JobParams(BaseModel):
@@ -211,6 +327,8 @@ class RemoteExperimentSpec(BaseModel):
     tags: Dict[str, str] = Field(default_factory=dict)
 
     forecasting: Optional[ForecastingJobParams] = None
+    temporal_intervals: Optional[TemporalIntervalJobParams] = None
+    scientific_campaign: Optional[ScientificCampaignJobParams] = None
     edge_benchmark: Optional[EdgeBenchmarkJobParams] = None
     sdk2: Optional[Sdk2JobParams] = None
     research_plan: Optional[ResearchPlanJobParams] = None
@@ -225,6 +343,12 @@ class RemoteExperimentSpec(BaseModel):
         if self.job_type in ("forecasting_study", "forecasting_baselines"):
             if self.forecasting is None:
                 object.__setattr__(self, "forecasting", ForecastingJobParams())
+        elif self.job_type == "temporal_interval_study":
+            if self.temporal_intervals is None:
+                object.__setattr__(self, "temporal_intervals", TemporalIntervalJobParams())
+        elif self.job_type == "scientific_campaign":
+            if self.scientific_campaign is None:
+                object.__setattr__(self, "scientific_campaign", ScientificCampaignJobParams())
         elif self.job_type == "edge_benchmark":
             if self.edge_benchmark is None:
                 object.__setattr__(self, "edge_benchmark", EdgeBenchmarkJobParams())
@@ -276,19 +400,20 @@ class WorkerSecurityPolicy(BaseModel):
                 f"({self.max_job_memory_mb} MiB)."
             )
 
-        if spec.forecasting is not None:
-            if spec.forecasting.dataset == "carelink" and not self.allow_personal_exploratory_data:
-                raise ComputeSecurityError(
-                    "Personal CareLink datasets are blocked on this research worker "
-                    "(allow_personal_exploratory_data=False)."
-                )
-            if spec.forecasting.dataset == "ohiot1dm":
-                key = spec.forecasting.remote_dataset_key or "ohiot1dm"
-                if key not in self.dataset_aliases:
+        for ds_cfg in (spec.forecasting, spec.temporal_intervals, spec.scientific_campaign):
+            if ds_cfg is not None:
+                if ds_cfg.dataset == "carelink" and not self.allow_personal_exploratory_data:
                     raise ComputeSecurityError(
-                        f"Dataset alias '{key}' is not registered on this worker. "
-                        f"Available aliases: {sorted(self.dataset_aliases.keys())}."
+                        "Personal CareLink datasets are blocked on this research worker "
+                        "(allow_personal_exploratory_data=False)."
                     )
+                if ds_cfg.dataset == "ohiot1dm":
+                    key = ds_cfg.remote_dataset_key or "ohiot1dm"
+                    if key not in self.dataset_aliases:
+                        raise ComputeSecurityError(
+                            f"Dataset alias '{key}' is not registered on this worker. "
+                            f"Available aliases: {sorted(self.dataset_aliases.keys())}."
+                        )
 
 
 class ArtifactEntry(BaseModel):

@@ -900,6 +900,20 @@ iints data download-cgmacros \
   --participants 45
 ```
 
+## External Simulators & Open-Source AID Couplings (`iints interop`)
+
+Pre-clinical research couplings (`clinical_use=False`, `medical_device=False`) connecting `IINTS-AF SDK` and the bundled `3,196 B` Generation `v2` INT8 forecaster to `simglucose` (30-patient UVA/Padova Dalla Man 2008 cohort), OpenAPS `oref0`/`oref1` / AndroidAPS / Trio JSON wire payloads, Nightscout / `CGMSim`, Farama `Gymnasium`, and causal `ReplayTwin` digital-twin replay:
+
+```bash
+iints interop list-couplings --json
+iints interop uva-padova-cohort --age-group child
+iints interop oref-enact --glucose glucose.json --profile profile.json --v2-guard --output suggested.json
+iints interop nightscout-convert --entries entries.json --treatments treatments.json --output-csv standard.csv
+iints interop gym-smoke --backend simglucose --patient-id adult#001 --steps 24
+iints interop replay-twin --csv clinical_subject.csv --split-fraction 0.7 --v2-mode risk_aware
+iints run --patient-model simglucose --patient-id child#003 --predictor v2_risk_aware_int8
+```
+
 ## Full Details
 
 For every option and advanced workflow, continue to:

@@ -939,8 +939,8 @@ def load_pedap_pediatric_dataset(
     )
     bol_all = bol_all[bol_all["PtID"].isin(target_ptids)].copy()
 
-    basal_by_pt = {int(k): v for k, v in basal_all.groupby("PtID", sort=False)}
-    bol_by_pt = {int(k): v for k, v in bol_all.groupby("PtID", sort=False)}
+    basal_by_pt = {int(str(k)): v for k, v in basal_all.groupby("PtID", sort=False)}
+    bol_by_pt = {int(str(k)): v for k, v in bol_all.groupby("PtID", sort=False)}
 
     frames: List[pd.DataFrame] = []
     summaries: List[PEDAPSubjectSummary] = []
@@ -949,7 +949,7 @@ def load_pedap_pediatric_dataset(
     six_h_ns = int(6 * 3600 * 1_000_000_000)
 
     for ptid, g_grp in cgm_all.groupby("PtID", sort=True):
-        ptid_int = int(ptid)
+        ptid_int = int(str(ptid))
         ts_p = pd.to_datetime(g_grp["DeviceDtTm"], format="%m/%d/%Y %I:%M:%S %p", errors="coerce")
         if ts_p.isna().mean() > 0.1:
             ts_p = pd.to_datetime(g_grp["DeviceDtTm"], format="mixed", errors="coerce")
@@ -1219,7 +1219,7 @@ def extract_aide_t1d_sensor_wear_eval_bundle(
         frames.append(
             pd.DataFrame(
                 {
-                    "subject_id": f"AIDE_{int(ptid):03d}",
+                    "subject_id": f"AIDE_{int(str(ptid)):03d}",
                     "timestamp": ts_ns.view("datetime64[ns]"),
                     "glucose_mgdl": np.where(is_valid, gv_arr, np.nan),
                     "source_split": "test",

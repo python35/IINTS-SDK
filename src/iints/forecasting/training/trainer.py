@@ -91,8 +91,8 @@ def train_and_compare_all_models(
             te_split,
             b_pt,
             model_id=base_m.model_id,
-            lower_90=b_lo if np.all(np.isfinite(b_lo)) else None,
-            upper_90=b_hi if np.all(np.isfinite(b_hi)) else None,
+            lower_90=b_lo if (b_lo is not None and np.all(np.isfinite(b_lo))) else None,
+            upper_90=b_hi if (b_hi is not None and np.all(np.isfinite(b_hi))) else None,
         )
         evaluations[base_m.model_id] = t_ev
         registry.register(
@@ -211,8 +211,8 @@ def train_and_compare_all_models(
             te_split,
             m_pt,
             model_id=canonical_id,
-            lower_90=m_lo if np.all(np.isfinite(m_lo)) else None,
-            upper_90=m_hi if np.all(np.isfinite(m_hi)) else None,
+            lower_90=m_lo if (m_lo is not None and np.all(np.isfinite(m_lo))) else None,
+            upper_90=m_hi if (m_hi is not None and np.all(np.isfinite(m_hi))) else None,
         )
         ensemble_id = f"{canonical_id}-{len(cfg.seeds)}seed-mean"
         mean_pred_across_seeds = np.mean(np.vstack(seed_test_preds), axis=0)

@@ -125,6 +125,88 @@ export function coefficientOfVariation(glucose) {
 }
 
 /**
+ * Kovatchev (1997) nonlinear blood-glucose symmetrization f(G) = 1.509 * ((ln G)^1.084 - 5.381)
+ * and quadratic glycemic risk indices LBGI / HBGI / BGRI (exact parity with glycemic_math.py).
+ */
+export function kovatchevSymmetrize(glucoseMgdl) {
+  if (!Number.isFinite(glucoseMgdl) || glucoseMgdl <= 0) return NaN;
+  const clamped = Math.min(600, Math.max(20, glucoseMgdl));
+  return 1.509 * (Math.pow(Math.log(clamped), 1.084) - 5.381);
+}
+
+export function glycemicRiskIndices(glucoseArray) {
+  const valid = glucoseArray.filter((v) => Number.isFinite(v) && v > 0);
+  if (!valid.length) throw new Error("no valid glucose values supplied");
+  let sumLow = 0;
+  let sumHigh = 0;
+  for (const g of valid) {
+    const f = kovatchevSymmetrize(g);
+    if (f < 0) sumLow += 10 * f * f;
+    else sumHigh += 10 * f * f;
+  }
+  const lbgi = sumLow / valid.length;
+  const hbgi = sumHigh / valid.length;
+  return { lbgi, hbgi, bgri: lbgi + hbgi };
+}
+
+/**
+ * Exact continuous-time Time-in-Range (%) via piecewise-linear root integration
+ * across consensus thresholds {54, 70, 180, 250} mg/dL (excluding gaps > maxGapMinutes).
+ */
+export function trapezoidalGlycemicBands(timeMinutes, glucoseMgdl, maxGapMinutes = 20) {
+  if (timeMinutes.length !== glucoseMgdl.length || timeMinutes.length < 2) {
+    throw new Error("matching time and glucose arrays of length >= 2 required");
+  }
+  const bands = [
+    ["vlow", -Infinity, 54],
+    ["low", 54, 70],
+    ["tir", 70, 180],
+    ["high", 180, 250],
+    ["vhigh", 250, Infinity]
+  ];
+  const sums = { vlow: 0, low: 0, tir: 0, high: 0, vhigh: 0 };
+  let totalDt = 0;
+  for (let i = 0; i < timeMinutes.length - 1; i++) {
+    const t0 = timeMinutes[i];
+    const t1 = timeMinutes[i + 1];
+    const g0 = glucoseMgdl[i];
+    const g1 = glucoseMgdl[i + 1];
+    if (!Number.isFinite(t0) || !Number.isFinite(t1) || !Number.isFinite(g0) || !Number.isFinite(g1)) continue;
+    const dt = t1 - t0;
+    if (dt <= 0 || dt > maxGapMinutes || g0 <= 0 || g1 <= 0) continue;
+    totalDt += dt;
+    const dg = g1 - g0;
+    for (const [key, lo, hi] of bands) {
+      let frac = 0;
+      if (Math.abs(dg) < 1e-12) {
+        const inside = key === "vlow" ? g0 < 54
+          : key === "low" ? g0 >= 54 && g0 < 70
+          : key === "tir" ? g0 >= 70 && g0 <= 180
+          : key === "high" ? g0 > 180 && g0 <= 250
+          : g0 > 250;
+        frac = inside ? 1 : 0;
+      } else {
+        const ua = (lo - g0) / dg;
+        const ub = (hi - g0) / dg;
+        const uMin = Math.min(ua, ub);
+        const uMax = Math.max(ua, ub);
+        frac = Math.max(0, Math.min(1, uMax) - Math.max(0, uMin));
+      }
+      sums[key] += dt * frac;
+    }
+  }
+  if (totalDt <= 0) throw new Error("no contiguous intervals within maxGapMinutes");
+  return {
+    integratedMinutes: totalDt,
+    vlow: (100 * sums.vlow) / totalDt,
+    low: (100 * sums.low) / totalDt,
+    tir: (100 * sums.tir) / totalDt,
+    high: (100 * sums.high) / totalDt,
+    vhigh: (100 * sums.vhigh) / totalDt
+  };
+}
+
+/**
  * Draw the banner that must accompany any chart built from generated data.
  * Keeping this in one place means a synthetic chart cannot quietly lose its
  * label during a refactor.

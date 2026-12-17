@@ -71,17 +71,71 @@ def _timestamps(frame: pd.DataFrame) -> pd.Series:
     return ts
 
 
+def _reconstruct_monotone_block_timestamps(
+    frame: pd.DataFrame,
+    clock_shifts: List[tuple[pd.Timestamp, float]],
+) -> pd.DataFrame:
+    """Reconstruct strictly monotone physical timestamps across DST / `New Device Time` rollbacks."""
+    if frame.empty or len(frame) < 2:
+        out = frame.copy()
+        out["wall_timestamp_dt"] = out.get("timestamp_dt", pd.Series(dtype="datetime64[ns]"))
+        return out
+
+    work = frame.copy()
+    work["wall_timestamp_dt"] = work["timestamp_dt"]
+    work["_file_pos"] = np.arange(len(work), dtype=np.int64)
+    idx_num = pd.to_numeric(work["Index"], errors="coerce") if "Index" in work.columns else pd.Series(np.nan, index=work.index)
+
+    if idx_num.notna().sum() >= 2 and idx_num.nunique(dropna=True) >= 2:
+        work["_idx_num"] = idx_num
+        asc = work.sort_values(["_idx_num", "_file_pos"], ascending=[True, True])
+        desc = work.sort_values(["_idx_num", "_file_pos"], ascending=[False, True])
+        asc_pos = int((asc["wall_timestamp_dt"].diff().dt.total_seconds().dropna() > 0).sum())
+        desc_pos = int((desc["wall_timestamp_dt"].diff().dt.total_seconds().dropna() > 0).sum())
+        ordered = desc.reset_index(drop=True) if desc_pos > asc_pos else asc.reset_index(drop=True)
+    else:
+        ordered = work.reset_index(drop=True)
+
+    wall_dt_s = ordered["wall_timestamp_dt"].diff().dt.total_seconds().fillna(300.0).to_numpy(dtype=float)
+    non_neg_frac = float(np.mean(wall_dt_s[1:] >= -1.0)) if len(wall_dt_s) > 1 else 1.0
+    neg_jumps = np.where((wall_dt_s < -60.0) & (wall_dt_s > -14400.0))[0] if non_neg_frac >= 0.65 else np.array([], dtype=int)
+
+    if len(neg_jumps) > 0:
+        offset_sec = np.zeros(len(ordered), dtype=float)
+        pos_steps = wall_dt_s[(wall_dt_s > 0.0) & (wall_dt_s <= 900.0)]
+        nominal_step_s = float(np.median(pos_steps)) if pos_steps.size > 0 else 300.0
+        for j_idx in neg_jumps:
+            obs_jump = float(wall_dt_s[j_idx])
+            matched_shift: float | None = None
+            cur_wall = ordered["wall_timestamp_dt"].iloc[j_idx]
+            for old_ts, shift_s in clock_shifts:
+                if abs((obs_jump - shift_s) - nominal_step_s) <= 120.0 and abs((cur_wall - old_ts).total_seconds()) <= 10800.0:
+                    matched_shift = shift_s
+                    break
+            if matched_shift is None:
+                matched_shift = obs_jump - nominal_step_s
+            offset_sec[:j_idx] += matched_shift
+        ordered["timestamp_dt"] = ordered["wall_timestamp_dt"] + pd.to_timedelta(offset_sec, unit="s")
+
+    drop_cols = [c for c in ("_file_pos", "_idx_num") if c in ordered.columns]
+    return ordered.drop(columns=drop_cols)
+
+
 def read_sections(path: str | Path) -> CareLinkSections:
-    """Split a CareLink export into its blocks and parse each one independently."""
+    """Split a CareLink export into its deduplicated blocks with DST-monotone timestamps."""
     path = Path(path)
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
+    with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
         lines = handle.readlines()
 
-    header_rows = [i for i, line in enumerate(lines) if line.startswith("Index;") or line.startswith("Index,")]
+    header_rows = [
+        i
+        for i, line in enumerate(lines)
+        if line.lstrip("\ufeff").startswith("Index;") or line.lstrip("\ufeff").startswith("Index,")
+    ]
     if not header_rows:
         raise ValueError(f"{path} has no 'Index;' or 'Index,' section header - not a CareLink export")
 
-    sep = ";" if lines[header_rows[0]].startswith("Index;") else ","
+    sep = ";" if lines[header_rows[0]].lstrip("\ufeff").startswith("Index;") else ","
     decimal = "," if sep == ";" else "."
 
     blocks: Dict[str, pd.DataFrame] = {}
@@ -89,21 +143,53 @@ def read_sections(path: str | Path) -> CareLinkSections:
         label = lines[start - 1] if start else ""
         kind = _classify(label)
         end = header_rows[position + 1] - 1 if position + 1 < len(header_rows) else len(lines)
-        n_rows = max(0, end - start - 2)
+        n_rows = max(0, end - start - 1)
+        raw_chunk = [lines[start].lstrip("\ufeff").rstrip("\r\n")]
+        for raw_line in lines[start + 1 : start + 1 + n_rows]:
+            s = raw_line.strip()
+            if not s or s.startswith("-------"):
+                break
+            raw_chunk.append(raw_line.rstrip("\r\n"))
+        if len(raw_chunk) <= 1:
+            continue
+        import io as _io
+
         frame = pd.read_csv(
-            path,
+            _io.StringIO("\n".join(raw_chunk)),
             sep=sep,
             decimal=decimal,
-            skiprows=start,
-            nrows=n_rows or None,
             low_memory=False,
-            encoding="utf-8",
-            encoding_errors="replace",
         )
         frame = frame.loc[:, ~frame.columns.str.startswith("Unnamed")]
         frame["timestamp_dt"] = _timestamps(frame)
         frame = frame[frame["timestamp_dt"].notna()].reset_index(drop=True)
         blocks[kind] = pd.concat([blocks[kind], frame], ignore_index=True) if kind in blocks else frame
+
+    # Deduplicate repeated multi-section dumps (`51,028 = 2 * 25,514` duplicate blocks in real exports)
+    for kind, frame in list(blocks.items()):
+        dedup_cols = [c for c in frame.columns if c not in ("Index", "timestamp_dt")]
+        if dedup_cols:
+            blocks[kind] = frame.drop_duplicates(subset=dedup_cols, keep="first").reset_index(drop=True)
+
+    clock_shifts: List[tuple[pd.Timestamp, float]] = []
+    pump_blk = blocks.get(SECTION_PUMP)
+    if pump_blk is not None and not pump_blk.empty and "New Device Time" in pump_blk.columns:
+        ndt = pump_blk["New Device Time"].dropna().astype(str).str.strip()
+        ndt = ndt[ndt.str.len() > 0]
+        for pos_i in range(len(ndt)):
+            row_label = ndt.index[pos_i]
+            val = ndt.iloc[pos_i]
+            raw_old_ts: object = pump_blk.at[row_label, "timestamp_dt"]
+            old_ts = pd.to_datetime(str(raw_old_ts), errors="coerce") if raw_old_ts is not None else pd.NaT
+            new_ts = pd.to_datetime(val, errors="coerce")
+            if isinstance(old_ts, pd.Timestamp) and isinstance(new_ts, pd.Timestamp):
+                shift_s = float((new_ts - old_ts).total_seconds())
+                if abs(shift_s) >= 60.0:
+                    clock_shifts.append((old_ts, shift_s))
+
+    for kind in (SECTION_PUMP, SECTION_SENSOR):
+        if kind in blocks and not blocks[kind].empty:
+            blocks[kind] = _reconstruct_monotone_block_timestamps(blocks[kind], clock_shifts)
 
     empty = pd.DataFrame(columns=["timestamp_dt"])
     return CareLinkSections(
@@ -167,18 +253,27 @@ def _align_to_grid(
     grid: pd.Series,
     value: str,
     tolerance_min: float = _ALIGN_TOLERANCE_MIN,
+    *,
+    causal_forward_only: bool = False,
 ) -> np.ndarray:
-    """Sum an event column onto the nearest grid sample within ``tolerance_min``."""
+    """Sum an event column onto the grid (`causal_forward_only=True` books strictly at `t_grid >= t_event`)."""
     out = np.zeros(len(grid), dtype=float)
     if events.empty or len(grid) == 0:
         return out
-    grid_vals = grid.to_numpy()
-    idx = np.searchsorted(grid_vals, events["timestamp_dt"].to_numpy())
+    grid_vals = grid.to_numpy(dtype="datetime64[ns]")
+    ev_vals = events["timestamp_dt"].to_numpy(dtype="datetime64[ns]")
+    idx = np.searchsorted(grid_vals, ev_vals, side="left")
     for position, raw_slot in enumerate(idx):
+        event_time = ev_vals[position]
+        if causal_forward_only:
+            if 0 <= raw_slot < len(grid_vals):
+                lag_min = float((grid_vals[raw_slot] - event_time) / np.timedelta64(1, "m"))
+                if 0.0 <= lag_min <= max(tolerance_min, 15.0):
+                    out[raw_slot] += float(events[value].iloc[position])
+            continue
         candidates = [c for c in (raw_slot - 1, raw_slot) if 0 <= c < len(grid_vals)]
         if not candidates:
             continue
-        event_time = np.datetime64(events["timestamp_dt"].iloc[position])
         best = min(candidates, key=lambda c: abs((grid_vals[c] - event_time) / np.timedelta64(1, "m")))
         if abs((grid_vals[best] - event_time) / np.timedelta64(1, "m")) <= tolerance_min:
             out[best] += float(events[value].iloc[position])
@@ -214,13 +309,29 @@ def build_timeline(
     *,
     auto_basal_mode: str = "profile",
     fill_gaps: bool = True,
+    causal_events: bool | None = None,
 ) -> pd.DataFrame:
-    """Reconcile CareLink sections into a continuous 5-minute timeline."""
-    if auto_basal_mode not in {"uniform", "profile", "none"}:
-        raise ValueError("auto_basal_mode must be 'uniform', 'profile' or 'none'")
+    """Reconcile CareLink sections into a continuous 5-minute timeline.
+
+    ``auto_basal_mode``:
+    - ``"causal_programmed"``: strictly causal backward-merged programmed ``Basal Rate (U/h)``
+      with **zero** same-day 24-hour ``Aggregated Auto Insulin Data`` lookahead (required for
+      leakage-free causal forecasting evaluation).
+    - ``"profile"`` / ``"uniform"``: retrospective daily insulin balance reconciliation only.
+    - ``"none"``: zero auto-basal (`bolus_u` only).
+    """
+    if auto_basal_mode not in {"uniform", "profile", "causal_programmed", "none"}:
+        raise ValueError("auto_basal_mode must be 'uniform', 'profile', 'causal_programmed' or 'none'")
+    use_causal_events = (
+        bool(causal_events)
+        if causal_events is not None
+        else (auto_basal_mode in {"causal_programmed", "none"})
+    )
 
     sensor = sections.sensor
     glucose = _numeric(sensor, "Sensor Glucose (mg/dL)")
+    if glucose.notna().sum() == 0 and "Sensor Glucose (mmol/L)" in sensor:
+        glucose = _numeric(sensor, "Sensor Glucose (mmol/L)") * 18.0182
     keep = glucose.notna()
     if "Sensor Exception" in sensor:
         exception = sensor["Sensor Exception"].astype("string").fillna("")
@@ -234,7 +345,7 @@ def build_timeline(
             isig=_numeric(sensor, "ISIG Value")[keep],
             sensor_exception=exception[keep],
         )
-        .sort_values("timestamp_dt")
+        .sort_values("timestamp_dt", kind="mergesort")
         .drop_duplicates("timestamp_dt")
         .reset_index(drop=True)
     )
@@ -251,13 +362,19 @@ def build_timeline(
 
     pump = sections.pump
     boluses = _deduplicated_boluses(pump)
-    grid["bolus_u"] = _align_to_grid(boluses, times, "bolus_u")
+    grid["bolus_u"] = _align_to_grid(boluses, times, "bolus_u", causal_forward_only=use_causal_events)
 
     carbs = _numeric(pump, "BWZ Carb Input (grams)")
-    carb_events = pump.loc[carbs.notna() & (carbs > 0), ["timestamp_dt"]].copy()
-    carb_events["carbs_g"] = carbs[carbs.notna() & (carbs > 0)]
+    bwz_status = (
+        pump["BWZ Status"].astype("string").fillna("").str.strip().str.lower()
+        if "BWZ Status" in pump
+        else pd.Series("", index=pump.index, dtype="string")
+    )
+    carb_mask = carbs.notna() & (carbs > 0) & (bwz_status != "not delivered")
+    carb_events = pump.loc[carb_mask, ["timestamp_dt"]].copy()
+    carb_events["carbs_g"] = carbs[carb_mask]
     carb_events = cast(pd.DataFrame, carb_events.groupby("timestamp_dt", as_index=False)["carbs_g"].max())
-    grid["carbs_g"] = _align_to_grid(carb_events, times, "carbs_g")
+    grid["carbs_g"] = _align_to_grid(carb_events, times, "carbs_g", causal_forward_only=use_causal_events)
 
     programmed = _programmed_basal(pump)
     if programmed.empty:
@@ -273,7 +390,9 @@ def build_timeline(
 
     daily_auto = _daily_auto_insulin(sections.aggregated)
     grid["auto_basal_u"] = 0.0
-    if auto_basal_mode != "none" and not daily_auto.empty:
+    if auto_basal_mode == "causal_programmed":
+        grid["auto_basal_u"] = grid["prog_basal_u_per_h"].to_numpy(dtype=float) * (_GRID_MINUTES / 60.0)
+    elif auto_basal_mode != "none" and not daily_auto.empty:
         for day, group in grid.groupby("day"):
             total = float(daily_auto.get(day, np.nan))
             if not np.isfinite(total) or total <= 0.0:
@@ -289,7 +408,10 @@ def build_timeline(
     grid["insulin_u"] = grid["bolus_u"] + grid["auto_basal_u"]
     grid["insulin_rate_u_per_h"] = grid["insulin_u"] * 60.0 / _GRID_MINUTES
     grid["step_min"] = grid["t_min"].diff()
-    grid["daily_auto_total_u"] = grid["day"].map(daily_auto).astype(float)
+    if auto_basal_mode == "causal_programmed":
+        grid["daily_auto_total_u"] = np.nan
+    else:
+        grid["daily_auto_total_u"] = grid["day"].map(daily_auto).astype(float)
     return grid.reset_index(drop=True)
 
 

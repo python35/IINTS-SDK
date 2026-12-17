@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import sys
 import traceback
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,7 @@ from iints.forecasting import (
     PersistencePredictor,
     RidgeCGMPredictor,
     TCNGlucosePredictor,
+    TemporalIntervalConfig,
     WindowSpec,
     benchmark_edge_inference,
     build_partitioned_windows,
@@ -43,6 +44,7 @@ from iints.forecasting import (
     load_virtual_benchmark_dataset,
     run_cgm_robustness_benchmark,
     run_phase2_baseline_benchmark,
+    run_temporal_interval_study,
     train_and_compare_all_models,
 )
 from iints.research.designer import PlanNotApprovedError, ResearchPlan
@@ -115,23 +117,46 @@ def _inventory_artifacts(artifacts_dir: Path, job_dir: Path) -> tuple[List[Artif
     return entries, manifest_sha
 
 
-def _resolve_forecasting_dataset(
-    spec: RemoteExperimentSpec,
+def _json_clean(value: Any) -> Any:
+    if isinstance(value, (float, np.floating)):
+        f = float(value)
+        return f if np.isfinite(f) else None
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, dict):
+        return {str(k): _json_clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_clean(v) for v in value]
+    return value
+
+
+def _resolve_dataset_params(
+    dataset: str,
+    remote_dataset_key: str | None,
+    virtual_subjects: int,
+    seed: int,
     policy: WorkerSecurityPolicy,
 ) -> tuple[pd.DataFrame, Any]:
-    fc = spec.forecasting
-    assert fc is not None
-    if fc.dataset == "iints_virtual":
-        return load_virtual_benchmark_dataset(n_subjects=fc.virtual_subjects, seed=spec.seed)
-    if fc.dataset == "ohiot1dm":
-        alias = fc.remote_dataset_key or "ohiot1dm"
+    if dataset == "iints_virtual":
+        return load_virtual_benchmark_dataset(n_subjects=virtual_subjects, seed=seed)
+    if dataset == "ohiot1dm":
+        alias = remote_dataset_key or "ohiot1dm"
         if alias not in policy.dataset_aliases:
             raise ComputeSecurityError(f"Dataset alias '{alias}' is not configured on this worker.")
         ds_dir = Path(policy.dataset_aliases[alias]).expanduser().resolve()
         if not ds_dir.exists():
             raise FileNotFoundError(f"Configured dataset alias '{alias}' path does not exist: {ds_dir}")
         return load_ohiot1dm_dataset(ds_dir)
-    raise ComputeSecurityError(f"Dataset '{fc.dataset}' is not permitted on this research worker.")
+    raise ComputeSecurityError(f"Dataset '{dataset}' is not permitted on this research worker.")
+
+
+def _resolve_forecasting_dataset(
+    spec: RemoteExperimentSpec,
+    policy: WorkerSecurityPolicy,
+) -> tuple[pd.DataFrame, Any]:
+    fc = spec.forecasting
+    assert fc is not None
+    return _resolve_dataset_params(fc.dataset, fc.remote_dataset_key, fc.virtual_subjects, spec.seed, policy)
 
 
 def _execute_forecasting_study(
@@ -146,7 +171,11 @@ def _execute_forecasting_study(
 
     _write_progress(job_dir, 10.0, f"Loading & auditing dataset ({fc.dataset})")
     canonical, quality = _resolve_forecasting_dataset(spec, policy)
-    wspec = WindowSpec(prediction_horizon_minutes=fc.prediction_horizon_minutes)
+    wspec = WindowSpec.from_intervals(
+        history_minutes=fc.history_minutes,
+        prediction_horizon_minutes=fc.prediction_horizon_minutes,
+        sample_interval_minutes=fc.sample_interval_minutes,
+    )
     part = build_partitioned_windows(canonical, wspec)
 
     if spec.job_type == "forecasting_baselines":
@@ -351,6 +380,71 @@ def _execute_edge_benchmark(
     }
 
 
+def _execute_temporal_interval_study(
+    spec: RemoteExperimentSpec,
+    policy: WorkerSecurityPolicy,
+    job_dir: Path,
+    artifacts_dir: Path,
+    env_info: Dict[str, Any],
+) -> Dict[str, Any]:
+    ti = spec.temporal_intervals
+    assert ti is not None
+    _write_progress(job_dir, 8.0, f"Loading dataset ({ti.dataset}) for temporal interval sweep")
+    canonical, quality = _resolve_dataset_params(
+        ti.dataset, ti.remote_dataset_key, ti.virtual_subjects, spec.seed, policy
+    )
+    resolved_device = ti.device
+    if resolved_device == "auto":
+        resolved_device = "cuda" if env_info.get("pytorch", {}).get("cuda_available") else "cpu"
+
+    cfg = TemporalIntervalConfig(
+        horizons_minutes=ti.horizons_minutes,
+        history_minutes_list=ti.history_minutes_list,
+        sample_intervals_minutes=ti.sample_intervals_minutes,
+        architectures=ti.architectures,
+        seeds=ti.seeds,
+        conformal_alpha=ti.conformal_alpha,
+        gru_hidden_size=ti.gru_hidden_size,
+        tcn_channels=ti.tcn_channels,
+        tcn_kernel_size=ti.tcn_kernel_size,
+        learning_rate=ti.learning_rate,
+        batch_size=ti.batch_size,
+        max_epochs=ti.max_epochs,
+        early_stopping_patience=ti.early_stopping_patience,
+        backend=ti.backend,
+        device=resolved_device,
+        export_edge=ti.export_edge,
+        compile_tensorrt_fp16=ti.compile_tensorrt_fp16,
+        trtexec_available=bool(env_info.get("tensorrt", {}).get("trtexec_path")),
+        edge_warmup_runs=ti.edge_warmup_runs,
+        edge_benchmark_runs=ti.edge_benchmark_runs,
+    )
+    out = run_temporal_interval_study(
+        canonical,
+        quality,
+        artifacts_dir,
+        cfg=cfg,
+        progress_callback=lambda pct, msg: _write_progress(job_dir, pct, msg),
+    )
+    return {
+        "job_type": "temporal_interval_study",
+        "dataset_id": quality.dataset_id,
+        "is_synthetic": quality.is_synthetic,
+        "device_used": resolved_device,
+        "common_origin_matched": True,
+        "calibration_split": "disjoint_embargoed_val_cal",
+        "horizons_minutes": list(ti.horizons_minutes),
+        "history_minutes_list": list(ti.history_minutes_list),
+        "sample_intervals_minutes": list(ti.sample_intervals_minutes),
+        "conformal_level_pct": round(100.0 * (1.0 - ti.conformal_alpha), 1),
+        "interval_grid_summary": out["grid_summary"].to_dict(orient="records"),
+        "interval_paired_tests": out["interval_paired_tests"].to_dict(orient="records"),
+        "horizon_paired_tests": out["paired_tests"].to_dict(orient="records"),
+        "architecture_costs": out["architecture_costs"].to_dict(orient="records"),
+        "edge_benchmarks": out["edge_benchmarks"].to_dict(orient="records"),
+    }
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="IINTS isolated remote job runner.")
     parser.add_argument("--job-dir", required=True, type=Path)
@@ -397,6 +491,37 @@ def main(argv: List[str] | None = None) -> int:
 
         if spec.job_type in ("forecasting_study", "forecasting_baselines"):
             summary = _execute_forecasting_study(spec, policy, job_dir, artifacts_dir, env_info)
+        elif spec.job_type == "temporal_interval_study":
+            summary = _execute_temporal_interval_study(spec, policy, job_dir, artifacts_dir, env_info)
+        elif spec.job_type == "scientific_campaign":
+            from iints.forecasting.research_campaigns import run_scientific_campaign_round
+
+            sc = spec.scientific_campaign
+            assert sc is not None
+            resolved_dev = sc.device
+            if resolved_dev == "auto":
+                resolved_dev = "cuda" if env_info.get("pytorch", {}).get("cuda_available") else "cpu"
+            ds_root: Optional[Path] = None
+            if sc.dataset == "ohiot1dm":
+                alias = sc.remote_dataset_key or "ohiot1dm"
+                if alias not in policy.dataset_aliases:
+                    raise ComputeSecurityError(f"Unknown dataset alias '{alias}'.")
+                ds_root = Path(policy.dataset_aliases[alias]).expanduser().resolve()
+            summary = run_scientific_campaign_round(
+                sc.round_name,
+                artifacts_dir,
+                dataset="ohiot1dm" if sc.dataset == "ohiot1dm" else "iints_virtual",
+                data_root=ds_root,
+                horizons_minutes=sc.horizons_minutes,
+                seeds=sc.seeds,
+                max_epochs=sc.max_epochs,
+                batch_size=sc.batch_size,
+                learning_rate=sc.learning_rate,
+                device=resolved_dev,
+                virtual_subjects=sc.virtual_subjects,
+                seed=spec.seed,
+                progress_callback=lambda pct, msg: _write_progress(job_dir, pct, msg),
+            )
         elif spec.job_type == "edge_benchmark":
             summary = _execute_edge_benchmark(spec, job_dir, artifacts_dir, env_info)
         elif spec.job_type == "sdk2_experiment":
@@ -433,8 +558,9 @@ def main(argv: List[str] | None = None) -> int:
             raise ComputeSecurityError(f"Unsupported job_type '{spec.job_type}'.")
 
         _write_progress(job_dir, 96.0, "Computing SHA-256 artifact manifest")
+        cleaned_summary = _json_clean(summary)
         (job_dir / "result_summary.json").write_text(
-            json.dumps(summary, indent=2, sort_keys=True),
+            json.dumps(cleaned_summary, indent=2, sort_keys=True),
             encoding="utf-8",
         )
         _inventory_artifacts(artifacts_dir, job_dir)

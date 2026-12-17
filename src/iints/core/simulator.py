@@ -1,3 +1,4 @@
+import copy
 import logging
 import pandas as pd
 import json
@@ -91,7 +92,7 @@ class Simulator:
     """
     def __init__(
         self,
-        patient_model: PatientModel,
+        patient_model: Any,
         algorithm: InsulinAlgorithm,
         time_step: int = 5,
         seed: Optional[int] = None,
@@ -134,6 +135,7 @@ class Simulator:
         self.sensor_model = sensor_model or SensorModel(seed=seed)
         self.pump_model = pump_model or PumpModel(seed=seed)
         self.physiology_variation_model = physiology_variation_model
+        self.predictor: Optional[object] = None
         if isinstance(predictor, str):
             from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec
 
@@ -1476,6 +1478,10 @@ class Simulator:
                 record["algorithm_latency_ms"] = algorithm_latency_ms
                 record["step_latency_ms"] = step_latency_ms
             
+            # Advance `_current_time` to the completed interval endpoint (`self._endpoint_time`)
+            # before yielding so `save_state()` -> `load_state()` resumes at the next interval
+            # instead of re-playing the already-integrated interval `[current_time, current_time + step_minutes)`.
+            self._current_time = float(current_time) + step_minutes
             yield record
 
             if isinstance(human_intervention, dict) and human_intervention.get("stop_simulation"):
@@ -1499,6 +1505,7 @@ class Simulator:
                 self._critical_low_minutes = 0.0
 
             current_time += step_minutes
+            self._current_time = current_time
 
     def endpoint_observation(self) -> Dict[str, Any]:
         """Terminal observation after the last integrated interval.
@@ -1516,46 +1523,69 @@ class Simulator:
         }
 
     def save_state(self) -> Dict[str, Any]:
-        """Serialize simulator state for time-travel debugging."""
+        """Serialize simulator state for time-travel debugging and counterfactual branching (`H-1`–`H-3`)."""
         return {
             "current_time": self._current_time,
             "endpoint_time": self._endpoint_time,
-            "patient_state": self.patient_model.get_state(),
-            "algorithm_state": self.algorithm.get_state(),
-            "supervisor_state": self.supervisor.get_state(),
-            "input_validator_state": self.input_validator.get_state(),
-            "sensor_state": self.sensor_model.get_state(),
-            "pump_state": self.pump_model.get_state(),
+            "patient_state": copy.deepcopy(self.patient_model.get_state()),
+            "algorithm_state": copy.deepcopy(self.algorithm.get_state()),
+            "predictor_state": (
+                copy.deepcopy(self.predictor.get_state())
+                if self.predictor is not None and hasattr(self.predictor, "get_state")
+                else None
+            ),
+            "supervisor_state": copy.deepcopy(self.supervisor.get_state()),
+            "input_validator_state": copy.deepcopy(self.input_validator.get_state()),
+            "sensor_state": copy.deepcopy(self.sensor_model.get_state()),
+            "pump_state": copy.deepcopy(self.pump_model.get_state()),
             "safety_config": self.safety_config.to_versioned_dict(),
             "safety_config_fingerprint_sha256": self.safety_config.fingerprint_sha256(),
             "physiology_variation_state": (
-                self.physiology_variation_model.get_state()
+                copy.deepcopy(self.physiology_variation_model.get_state())
                 if self.physiology_variation_model is not None
                 else None
             ),
-            "meal_queue": self.meal_queue,
-            "stress_events": [event.__dict__ for event in self.stress_events],
+            "meal_queue": copy.deepcopy(self.meal_queue),
+            "stress_events": [copy.deepcopy(event.__dict__) for event in self.stress_events],
+            "predictor_history": copy.deepcopy(self._predictor_history),
+            "previous_glucose_for_trend": self._previous_glucose_for_trend,
+            "ratio_overrides": copy.deepcopy(self._ratio_overrides),
+            "base_ratio_state": copy.deepcopy(self._base_ratio_state),
+            "glucagon_dose_history": copy.deepcopy(self._glucagon_dose_history),
             "critical_low_minutes": self._critical_low_minutes,
-            "glucose_trend_history": self._glucose_trend_history,
+            "glucose_trend_history": [(float(t), float(g)) for t, g in self._glucose_trend_history],
             "xai_previous_glucose_trend": self._xai_previous_glucose_trend,
-            "xai_last_event_time": self._xai_last_event_time,
+            "xai_last_event_time": dict(self._xai_last_event_time),
         }
 
     def load_state(self, state: Dict[str, Any]) -> None:
-        """Restore simulator state from a previous save."""
+        """Restore simulator state from a previous save without mutating the snapshot dict."""
         self._current_time = state.get("current_time", 0)
         self._endpoint_time = float(state.get("endpoint_time", self._current_time))
-        self.patient_model.set_state(state.get("patient_state", {}))
-        self.algorithm.set_state(state.get("algorithm_state", {}))
-        self.supervisor.set_state(state.get("supervisor_state", {}))
-        self.input_validator.set_state(state.get("input_validator_state", {}))
-        self.sensor_model.set_state(state.get("sensor_state", {}))
-        self.pump_model.set_state(state.get("pump_state", {}))
+        self.patient_model.set_state(copy.deepcopy(state.get("patient_state", {})))
+        self.algorithm.set_state(copy.deepcopy(state.get("algorithm_state", {})))
+        pred_state = state.get("predictor_state")
+        if self.predictor is not None and isinstance(pred_state, dict) and hasattr(self.predictor, "set_state"):
+            self.predictor.set_state(copy.deepcopy(pred_state))
+        self.supervisor.set_state(copy.deepcopy(state.get("supervisor_state", {})))
+        self.input_validator.set_state(copy.deepcopy(state.get("input_validator_state", {})))
+        self.sensor_model.set_state(copy.deepcopy(state.get("sensor_state", {})))
+        self.pump_model.set_state(copy.deepcopy(state.get("pump_state", {})))
         physiology_variation_state = state.get("physiology_variation_state")
         if self.physiology_variation_model is not None and isinstance(physiology_variation_state, dict):
-            self.physiology_variation_model.set_state(physiology_variation_state)
-        self.meal_queue = state.get("meal_queue", [])
-        self.stress_events = [StressEvent(**payload) for payload in state.get("stress_events", [])]
+            self.physiology_variation_model.set_state(copy.deepcopy(physiology_variation_state))
+        self.meal_queue = copy.deepcopy(state.get("meal_queue", []))
+        self.stress_events = [StressEvent(**copy.deepcopy(payload)) for payload in state.get("stress_events", [])]
+        if "predictor_history" in state:
+            self._predictor_history = copy.deepcopy(state["predictor_history"])
+        prev_g_trend = state.get("previous_glucose_for_trend")
+        self._previous_glucose_for_trend = None if prev_g_trend is None else float(prev_g_trend)
+        if "ratio_overrides" in state:
+            self._ratio_overrides = copy.deepcopy(state["ratio_overrides"])
+        if "base_ratio_state" in state:
+            self._base_ratio_state = copy.deepcopy(state["base_ratio_state"])
+        if "glucagon_dose_history" in state:
+            self._glucagon_dose_history = copy.deepcopy(state["glucagon_dose_history"])
         self._critical_low_minutes = state.get("critical_low_minutes", 0)
         self._glucose_trend_history = [
             (float(item[0]), float(item[1]))
@@ -1571,6 +1601,27 @@ class Simulator:
             else {}
         )
         self._resume_state = True
+
+    def reseed_stochastic_channels(self, seed: Any) -> None:
+        """Split independent child RNG streams onto sensor, pump, and physiology variation (`H-2`).
+
+        Essential for Monte Carlo / Identical Past Experiment (`IPE`) branching from a saved
+        `t_0` snapshot: physical latent states (`ISF`, colored noise, drift, fBm, ODE compartments,
+        and controller memory) at `t_0` remain untouched while `t > t_0` stochastic realizations
+        diverge independently across branches.
+        """
+        seq = seed if isinstance(seed, np.random.SeedSequence) else np.random.SeedSequence(seed)
+        child_sensor, child_pump, child_var = seq.spawn(3)
+        if hasattr(self.sensor_model, "reseed_rng"):
+            self.sensor_model.reseed_rng(child_sensor)
+        elif hasattr(self.sensor_model, "_rng"):
+            self.sensor_model._rng = np.random.default_rng(child_sensor)
+        if hasattr(self.pump_model, "reseed_rng"):
+            self.pump_model.reseed_rng(child_pump)
+        elif hasattr(self.pump_model, "_rng"):
+            self.pump_model._rng = np.random.default_rng(child_pump)
+        if self.physiology_variation_model is not None and hasattr(self.physiology_variation_model, "_rng"):
+            self.physiology_variation_model._rng = np.random.default_rng(child_var)
 
     def _build_performance_report(self) -> Dict[str, Any]:
         def summarize(samples: List[float]) -> Dict[str, float]:

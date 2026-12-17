@@ -275,3 +275,81 @@ fn verify_v2_pediatric_min_rho_and_board_bench_harnesses() {
     assert!(rep_v2_online.parity_pass && rep_v2_online.non_crossing_pass);
 }
 
+#[test]
+fn verify_symbolic_monotone_causal_12b_36b_footprints_and_do_calculus() {
+    use iints_mcu_glucose_int8::symbolic_physio_shield::{
+        CLINICAL_USE, CTX_SCALE_CARB_Q14, CTX_SCALE_INS_Q18, MEDICAL_DEVICE, Q8_SCALE,
+        SymContextState9FP, SymState3Q8, sym_ctx_forecast_133p_causal_q8, sym_ctx_reset_fp,
+        sym_forecast_11p_monotone_q8, sym_forecast_61p_monotone_q8, sym_reset_q8,
+    };
+
+    assert!(!CLINICAL_USE);
+    assert!(!MEDICAL_DEVICE);
+    assert_eq!(core::mem::size_of::<SymState3Q8>(), 12);
+    assert_eq!(core::mem::size_of::<SymContextState9FP>(), 36);
+
+    // Exact equilibrium consistency & global low-glucose monotonicity (55 <= 85 <= 140 mg/dL)
+    let st55 = sym_reset_q8(55 * Q8_SCALE);
+    let st85 = sym_reset_q8(85 * Q8_SCALE);
+    let fc11_55 = sym_forecast_11p_monotone_q8(&st55);
+    let fc11_85 = sym_forecast_11p_monotone_q8(&st85);
+    let fc61_55 = sym_forecast_61p_monotone_q8(&st55);
+    let fc61_85 = sym_forecast_61p_monotone_q8(&st85);
+    for h in 0..12 {
+        assert_eq!(fc11_55[h], 55 * Q8_SCALE);
+        assert_eq!(fc61_55[h], 55 * Q8_SCALE);
+        assert!(fc11_55[h] <= fc11_85[h]);
+        assert!(fc61_55[h] <= fc61_85[h]);
+    }
+
+    // Pearl do-calculus signs on quantized Q8/Q18/Q14 133p kernel
+    let ctx_base = sym_ctx_reset_fp(140 * Q8_SCALE, 0, 0, 0);
+    let ctx_bas = sym_ctx_reset_fp(140 * Q8_SCALE, CTX_SCALE_INS_Q18 / 4, 0, 0);
+    let ctx_bol = sym_ctx_reset_fp(140 * Q8_SCALE, 0, 4 * CTX_SCALE_INS_Q18, 0);
+    let ctx_crb = sym_ctx_reset_fp(140 * Q8_SCALE, 0, 0, 50 * CTX_SCALE_CARB_Q14);
+    let y_base = sym_ctx_forecast_133p_causal_q8(&ctx_base);
+    let y_bas = sym_ctx_forecast_133p_causal_q8(&ctx_bas);
+    let y_bol = sym_ctx_forecast_133p_causal_q8(&ctx_bol);
+    let y_crb = sym_ctx_forecast_133p_causal_q8(&ctx_crb);
+    for h in 0..12 {
+        assert_eq!(y_base[h], 140 * Q8_SCALE);
+        assert!(y_bas[h] <= y_base[h]);
+        assert!(y_bol[h] < y_base[h]);
+        assert!(y_crb[h] > y_base[h]);
+    }
+}
+
+#[test]
+fn verify_physio_safe_2comp_shield_q18_hypo_shutoff_and_pk_retention() {
+    use iints_mcu_glucose_int8::symbolic_physio_shield::{
+        CTX_SCALE_INS_Q18, PhysioSafeShield2CompQ18, Q8_SCALE, physio_safe_shield_step_q18,
+    };
+
+    assert_eq!(core::mem::size_of::<PhysioSafeShield2CompQ18>(), 24);
+
+    // 1. Active hypoglycemia G = 68 mg/dL MUST force u_cmd = 0 even if model forecasts 150 mg/dL!
+    let mut sh = PhysioSafeShield2CompQ18::default();
+    let high_fc = [150 * Q8_SCALE; 12];
+    let u_active_hypo = physio_safe_shield_step_q18(&mut sh, 68 * Q8_SCALE, 0, &high_fc, 52_428);
+    assert_eq!(u_active_hypo, 0);
+
+    // 2. Rapid unrescued descent 71 mg/dL at -3 mg/dL/5m (kin30 = 59 mg/dL) MUST force u_cmd = 0!
+    let u_falling = physio_safe_shield_step_q18(&mut sh, 71 * Q8_SCALE, -3 * Q8_SCALE, &high_fc, 52_428);
+    assert_eq!(u_falling, 0);
+
+    // 3. 2-Compartment PK after 5.0 U bolus retains exact 1183789 Q18 (4.5158 U) at +30 min (6 steps)
+    let mut sh_pk = PhysioSafeShield2CompQ18 {
+        s1_q18: 5 * CTX_SCALE_INS_Q18,
+        s2_q18: 0,
+        ..PhysioSafeShield2CompQ18::default()
+    };
+    for step in 0..6 {
+        let u = physio_safe_shield_step_q18(&mut sh_pk, 140 * Q8_SCALE, 0, &high_fc, 0);
+        assert_eq!(u, 0);
+        if step == 0 {
+            assert_eq!(sh_pk.s1_q18 + sh_pk.s2_q18, 5 * CTX_SCALE_INS_Q18);
+        }
+    }
+    assert_eq!(sh_pk.s1_q18 + sh_pk.s2_q18, 1_183_789);
+}
+

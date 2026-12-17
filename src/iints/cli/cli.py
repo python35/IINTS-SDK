@@ -935,7 +935,7 @@ def _run_parallel_job(job: Dict[str, Any]) -> Dict[str, Any]:
     patient_config = job["patient_config"]
     safety_config = _build_safety_config_from_dict(job.get("safety_overrides"))
     algorithm_instance = _load_algorithm_instance_silent(algo_path)
-    predictor = None
+    predictor: Any = None
     predictor_path = job.get("predictor_path")
     if predictor_path:
         from iints.forecasting.sdk_bridge import resolve_v2_predictor_spec

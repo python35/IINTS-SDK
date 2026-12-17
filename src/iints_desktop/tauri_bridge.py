@@ -10,6 +10,7 @@ import math
 import os
 import shutil
 import sys
+import time
 import traceback
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
@@ -74,9 +75,24 @@ def _write_progress(path: Path | None, payload: dict[str, Any]) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(_json_safe(payload)), encoding="utf-8")
-    os.replace(temporary, path)
+    raw = json.dumps(_json_safe(payload))
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(raw, encoding="utf-8")
+    for attempt in range(8):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            # Windows NTFS raises WinError 5 if the Tauri UI reader holds a transient read handle
+            time.sleep(0.008 * (attempt + 1))
+    try:
+        path.write_text(raw, encoding="utf-8")
+    except OSError:
+        pass
+    try:
+        temporary.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _status(_args: argparse.Namespace) -> int:
@@ -534,11 +550,24 @@ def _run(args: argparse.Namespace) -> int:
         },
     )
 
+    last_written_pct = -999.0
+    last_written_ts = 0.0
+
     def step_callback(step: int, duration: int, glucose_mgdl: float) -> None:
+        nonlocal last_written_pct, last_written_ts
         if cancel_path is not None and cancel_path.exists():
             raise RuntimeError("Workflow cancelled by the desktop user.")
         duration_value = max(1, int(duration))
         progress = min(80.0, max(0.0, float(step) / float(duration_value) * 80.0))
+        now_ts = time.monotonic()
+        if (
+            int(step) < duration_value
+            and (progress - last_written_pct) < 2.0
+            and (now_ts - last_written_ts) < 0.04
+        ):
+            return
+        last_written_pct = progress
+        last_written_ts = now_ts
         _write_progress(
             progress_path,
             {
@@ -634,11 +663,18 @@ def _compartments(args: argparse.Namespace) -> int:
 def _history(args: argparse.Namespace) -> int:
     limit = max(1, min(int(args.limit), 200))
     entries = read_run_history(Path(args.output_dir), limit=limit)
+    enriched = [
+        {
+            **asdict(entry),
+            "results_csv_exists": bool(entry.results_csv and Path(entry.results_csv).is_file()),
+        }
+        for entry in entries
+    ]
     return _ok(
         {
             "output_dir": Path(args.output_dir).expanduser(),
             "limit": limit,
-            "history": entries,
+            "history": enriched,
         }
     )
 
@@ -739,6 +775,20 @@ def _ai_ask(args: argparse.Namespace) -> int:
             "interpretation_restricted": answer.interpretation_restricted,
         }
     )
+
+
+def _medgemma_explain(args: argparse.Namespace) -> int:
+    from iints_desktop.medgemma_results import explain_results_with_medgemma
+
+    payload = explain_results_with_medgemma(
+        args.csv,
+        host=args.host or "http://127.0.0.1:11434",
+        model=args.model,
+        language=args.language or "nl",
+        digest_only=bool(args.digest_only),
+        question=args.question,
+    )
+    return _ok(payload)
 
 
 def _foundation_arena(args: argparse.Namespace) -> int:
@@ -944,10 +994,17 @@ def _collect_forecasting_study_snapshot(
         registry_entries = [e.model_dump(mode="json") for e in reg.list_entries()]
 
     summary_rows = _read_csv_records(study_dir / "all_models_test_summary.csv")
-    study_mode = "full_neural_study"
+    temporal_grid_rows = _read_csv_records(study_dir / "temporal_interval_grid_summary.csv")
+    temporal_paired_rows = _read_csv_records(study_dir / "temporal_horizon_paired_tests.csv")
+    temporal_interval_paired_rows = _read_csv_records(study_dir / "temporal_lookback_or_cadence_paired_tests.csv")
+    temporal_pi_subject_rows = _read_csv_records(study_dir / "temporal_pi_by_subject.csv")
+    temporal_pi_range_rows = _read_csv_records(study_dir / "temporal_pi_by_glycemic_range.csv")
+    architecture_cost_rows = _read_csv_records(study_dir / "temporal_architecture_cost_table.csv")
+    study_mode = "temporal_interval_sweep" if temporal_grid_rows else "full_neural_study"
     if not summary_rows:
         summary_rows = _read_csv_records(study_dir / "test_pooled_summary.csv")
-        study_mode = "phase2_baselines" if summary_rows else "empty"
+        if not temporal_grid_rows:
+            study_mode = "phase2_baselines" if summary_rows else "empty"
 
     vs_persistence_rows = _read_csv_records(study_dir / "vs_persistence_paired.csv")
     if not vs_persistence_rows:
@@ -980,6 +1037,8 @@ def _collect_forecasting_study_snapshot(
 
     report_md = study_dir / "NEURAL_FORECASTING_FULL_REPORT.md"
     if not report_md.is_file():
+        report_md = study_dir / "TEMPORAL_INTERVAL_RESEARCH_REPORT.md"
+    if not report_md.is_file():
         report_md = study_dir / "BASELINE_EVALUATION_REPORT.md"
     dashboard_png = study_dir / "neural_forecasting_dashboard.png"
 
@@ -1003,13 +1062,19 @@ def _collect_forecasting_study_snapshot(
         "capabilities": _forecasting_runtime_capabilities(),
         "study_dir": str(study_dir),
         "registry_dir": str(reg_path),
-        "study_loaded": bool(summary_rows or registry_entries or edge_rows),
+        "study_loaded": bool(summary_rows or temporal_grid_rows or registry_entries or edge_rows),
         "study_mode": study_mode,
         "dataset_id": dataset_id,
         "benchmark_tier": benchmark_tier,
         "is_synthetic": is_synthetic,
         "registry_entries": registry_entries,
         "summary_table": summary_rows,
+        "temporal_grid": temporal_grid_rows,
+        "temporal_paired": temporal_paired_rows,
+        "temporal_interval_paired": temporal_interval_paired_rows,
+        "temporal_pi_by_subject": temporal_pi_subject_rows,
+        "temporal_pi_by_range": temporal_pi_range_rows,
+        "architecture_costs": architecture_cost_rows,
         "vs_persistence_table": vs_persistence_rows,
         "vs_ridge_table": vs_ridge_rows,
         "by_glycemic_range": glycemic_rows,
@@ -1478,9 +1543,9 @@ def _forecasting_predict_window(args: argparse.Namespace) -> int:
             eval_arr = clean_arr.copy()
             pert_label = "Clean unperturbed 12-sample CGM window"
         else:
-            if pert_family not in ("dropout_locf", "sensor_noise", "sensor_delay"):
+            if pert_family not in ("dropout_locf", "sensor_noise", "sensor_delay", "compression_pisa"):
                 raise ValueError(f"Unsupported perturbation family '{pert_family}'.")
-            unit = "mg/dL" if pert_family == "sensor_noise" else "min"
+            unit = "mg/dL" if pert_family in ("sensor_noise", "compression_pisa") else "min"
             input_quality = "locf_imputed" if pert_family == "dropout_locf" else "degraded"
             spec = PerturbationSpec(
                 condition_id=f"sandbox_{pert_family}_{int(round(severity))}",
@@ -1591,6 +1656,85 @@ def _forecasting_predict_window(args: argparse.Namespace) -> int:
             "perturbed_window_mgdl": [round(float(x), 2) for x in eval_arr[0].tolist()],
             "sample_offsets_minutes": [-55 + 5 * idx for idx in range(12)],
             "predictions": predictions,
+        }
+    )
+
+
+def _interop_status(_args: argparse.Namespace) -> int:
+    from iints.interop import list_external_couplings
+
+    return _ok(
+        {
+            "research_only": True,
+            "clinical_use": False,
+            "medical_device": False,
+            "couplings": list_external_couplings(),
+        }
+    )
+
+
+def _interop_uva_padova_patients(args: argparse.Namespace) -> int:
+    from iints.interop import list_uva_padova_patients
+
+    pts = list_uva_padova_patients(age_group=args.age_group)
+    return _ok(
+        {
+            "research_only": True,
+            "clinical_use": False,
+            "medical_device": False,
+            "count": len(pts),
+            "patients": [p.to_dict() for p in pts],
+        }
+    )
+
+
+def _interop_oref_enact(args: argparse.Namespace) -> int:
+    import numpy as np
+    from iints.forecasting.sdk_bridge import SimulatorV2PredictorBridge
+    from iints.interop import compute_openaps_oref1_suggested, parse_openaps_inputs
+
+    glucose_entries = json.loads(Path(args.glucose).read_text(encoding="utf-8"))
+    if isinstance(glucose_entries, dict) and "entries" in glucose_entries:
+        glucose_entries = glucose_entries["entries"]
+    profile_obj = json.loads(Path(args.profile).read_text(encoding="utf-8"))
+    iob_entries = json.loads(Path(args.iob).read_text(encoding="utf-8")) if args.iob else None
+    if isinstance(iob_entries, dict):
+        iob_entries = [iob_entries]
+    meal_obj = json.loads(Path(args.meal).read_text(encoding="utf-8")) if args.meal else None
+
+    v2_payload = None
+    if not args.no_v2_guard:
+        st = parse_openaps_inputs(glucose_entries, profile_obj, iob_entries=iob_entries, meal_data=meal_obj)
+        bridge = SimulatorV2PredictorBridge(online_adaptation=False, prediction_mode="median")
+        win12 = st["cgm_window_12"]
+        rows = [
+            [
+                float(g),
+                max(0.0, float(st["iob_u"])),
+                max(0.0, float(st["cob_g"])),
+                float(st["isf"]),
+                float(st["icr"]),
+                float(st["current_basal"]),
+                (float(g) - float(win12[i - 1] if i > 0 else g)) / 5.0,
+            ]
+            for i, g in enumerate(win12)
+        ]
+        v2_payload = bridge.predict_trajectory(np.asarray([rows], dtype=np.float64))
+
+    suggested = compute_openaps_oref1_suggested(
+        glucose_entries,
+        profile_obj,
+        iob_entries=iob_entries,
+        meal_data=meal_obj,
+        v2_forecast=v2_payload,
+        v2_guard_enabled=not args.no_v2_guard,
+    )
+    return _ok(
+        {
+            "research_only": True,
+            "clinical_use": False,
+            "medical_device": False,
+            "suggested": suggested,
         }
     )
 
@@ -1818,6 +1962,15 @@ def build_parser() -> argparse.ArgumentParser:
     ai_ask.add_argument("--csv", default=None)
     ai_ask.set_defaults(func=_ai_ask)
 
+    mg_explain = subcommands.add_parser("medgemma-explain")
+    mg_explain.add_argument("--csv", required=True)
+    mg_explain.add_argument("--model", default=None)
+    mg_explain.add_argument("--host", default="http://127.0.0.1:11434")
+    mg_explain.add_argument("--language", choices=("nl", "en"), default="nl")
+    mg_explain.add_argument("--digest-only", action="store_true")
+    mg_explain.add_argument("--question", default=None)
+    mg_explain.set_defaults(func=_medgemma_explain)
+
     arena = subcommands.add_parser("foundation-arena")
     arena.add_argument("--output-dir", required=True)
     arena.add_argument("--result", action="append", required=True)
@@ -1909,6 +2062,21 @@ def build_parser() -> argparse.ArgumentParser:
     fc_pred.add_argument("--severity", type=float, default=0.0)
     fc_pred.add_argument("--horizon-minutes", type=int, default=30)
     fc_pred.set_defaults(func=_forecasting_predict_window)
+
+    iop_status = subcommands.add_parser("interop-status")
+    iop_status.set_defaults(func=_interop_status)
+
+    iop_uva = subcommands.add_parser("interop-uva-padova-patients")
+    iop_uva.add_argument("--age-group", choices=("child", "adolescent", "adult"), default=None)
+    iop_uva.set_defaults(func=_interop_uva_padova_patients)
+
+    iop_oref = subcommands.add_parser("interop-oref-enact")
+    iop_oref.add_argument("--glucose", required=True)
+    iop_oref.add_argument("--profile", required=True)
+    iop_oref.add_argument("--iob", default=None)
+    iop_oref.add_argument("--meal", default=None)
+    iop_oref.add_argument("--no-v2-guard", action="store_true")
+    iop_oref.set_defaults(func=_interop_oref_enact)
     return parser
 
 

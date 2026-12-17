@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 import json
 import math
 from pathlib import Path
@@ -255,7 +256,7 @@ def load_glucofm_windows(
                 last = pd.Timestamp(segment[timestamp].iloc[-1])
                 window_start = first
                 while window_start <= last:
-                    window_end = window_start + pd.Timedelta(hours=24)
+                    window_end = window_start + timedelta(hours=24)
                     daily = segment[
                         (segment[timestamp] >= window_start)
                         & (segment[timestamp] < window_end)

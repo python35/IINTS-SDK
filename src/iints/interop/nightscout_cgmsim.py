@@ -37,8 +37,9 @@ def _parse_ts(raw: Any) -> Optional[pd.Timestamp]:
         return None
     if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
         val = float(raw)
-        unit = "ms" if val > 1e11 else "s"
-        return pd.to_datetime(val, unit=unit, utc=True, errors="coerce")
+        unit_lit: Any = "ms" if val > 1e11 else "s"
+        ts_num = pd.to_datetime(val, unit=unit_lit, utc=True, errors="coerce")
+        return None if pd.isna(ts_num) else pd.Timestamp(ts_num)
     ts = pd.to_datetime(raw, utc=True, errors="coerce")
     return None if pd.isna(ts) else ts
 
@@ -86,13 +87,8 @@ def nightscout_to_dataframe(
     if not cgm_rows:
         raise ValueError("No valid Nightscout/CGMSim entries in [20, 600] mg/dL found")
 
-    cgm_df = (
-        pd.DataFrame(cgm_rows)
-        .groupby("timestamp", as_index=False)["glucose"]
-        .mean()
-        .sort_values("timestamp")
-        .reset_index(drop=True)
-    )
+    cgm_grouped: pd.DataFrame = pd.DataFrame(cgm_rows).groupby("timestamp", as_index=False)["glucose"].mean()  # type: ignore[assignment]
+    cgm_df = cgm_grouped.sort_values(by="timestamp").reset_index(drop=True)
     all_ts = list(cgm_df["timestamp"]) + ts_only_bounds
     t_min = min(all_ts)
     t_max = max(all_ts)
@@ -119,6 +115,8 @@ def nightscout_to_dataframe(
         ev_type = str(tr.get("eventType", "")).lower()
         if "temp basal" in ev_type and (tr.get("rate") is not None or tr.get("absolute") is not None):
             raw_rate = tr.get("absolute") if tr.get("absolute") is not None else tr.get("rate", base_b)
+            if raw_rate is None:
+                continue
             try:
                 rate = float(raw_rate)
                 dur = float(tr.get("duration", 30.0))
@@ -144,11 +142,11 @@ def dataframe_to_nightscout_bundle(
     df_clean = df.reset_index(drop=True)
 
     if "timestamp" in df_clean.columns:
-        ts_series = pd.to_datetime(df_clean["timestamp"], utc=True)
+        ts_series: pd.Series = pd.Series(pd.to_datetime(df_clean["timestamp"], utc=True))
     else:
         base = pd.Timestamp("2026-12-01T08:00:00Z")
         mins = df_clean["time_minutes"] if "time_minutes" in df_clean.columns else np.arange(len(df_clean)) * 5.0
-        ts_series = base + pd.to_timedelta(mins, unit="m")
+        ts_series = pd.Series(base + pd.to_timedelta(mins, unit="m"))
 
     g_col = (
         "cgm_glucose"

@@ -13,6 +13,7 @@ pub mod micro_c12_fault_kd;
 pub mod micro_c12_std;
 pub mod nano_c8_fault_kd;
 pub mod online_quarantined_v2;
+pub mod symbolic_physio_shield;
 pub mod tdd_adaptive_v2;
 
 #[path = "../bench_stm32_nrf52/rust_cortexm_dwt_bench.rs"]

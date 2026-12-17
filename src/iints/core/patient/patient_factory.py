@@ -305,6 +305,7 @@ class SimglucosePatientWrapper:
         self.carb_factor = float(carb_factor)
         self.insulin_action_duration = float(insulin_action_duration)
         self.carb_absorption_duration_minutes = float(carb_absorption_duration_minutes)
+        self._uva_padova_profile: Optional[Dict[str, Any]] = None
         self.reset()
 
     _UVA_PADOVA_PROFILE_CACHE: Dict[str, Dict[str, Any]] = {}

@@ -33,6 +33,7 @@ const COPYABLE_CONTEXT_SELECTOR = [
   ".metric strong",
   ".status-box",
   ".ai-answer",
+  ".medgemma-narrative-card",
   "[data-copyable]"
 ].join(", ");
 
@@ -63,6 +64,8 @@ let runBusy = false;
 let activeWorkflowJob = null;
 let researchBusy = false;
 let aiBusy = false;
+let medgemmaBusy = false;
+let lastMedgemmaPayload = null;
 let engineCompatible = false;
 let supportsAutoPreparation = false;
 let moleculeReturnFocus = null;
@@ -1437,6 +1440,8 @@ function clearResultContext({ keepRun = false } = {}) {
   $("compartment-viewer").hidden = true;
   $("result-source-controls").open = true;
   setText("ai-context", "No verified result CSV is attached.");
+  lastMedgemmaPayload = null;
+  resetMedgemmaStudio();
   resetResultDerivedArtifacts();
 }
 
@@ -1538,6 +1543,7 @@ async function previewCsv({ deferCompartment = false } = {}) {
     renderMetrics(preview.metrics || {});
     renderTable(preview.columns || [], preview.rows || []);
     drawGlucoseChart(preview);
+    void loadMedgemmaVisualDigest(preview.csv_path || csv, requestId);
     setText("results-status", `${preview.row_count} samples in the full file. The table shows up to 80 representative rows.`);
     setText("ai-context", `Attached result CSV: ${csv}`);
     setActiveView("results", false);
@@ -1579,6 +1585,10 @@ async function loadHistory() {
   }
 }
 
+function entryHasExistingCsv(entry) {
+  return Boolean(entry?.results_csv && entry.results_csv_exists !== false);
+}
+
 function renderHistory(entries) {
   const container = $("history-list");
   container.replaceChildren();
@@ -1600,11 +1610,12 @@ function renderHistory(entries) {
       <p>${escapeHtml(entry.output_dir || "")}</p>
     `;
     if (entry.results_csv) {
+      const exists = entryHasExistingCsv(entry);
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "Open results";
-      button.disabled = runBusy;
-      button.addEventListener("click", () => openHistoryEntry(entry));
+      button.textContent = exists ? "Open results" : "CSV removed from disk";
+      button.disabled = runBusy || !exists;
+      if (exists) button.addEventListener("click", () => openHistoryEntry(entry));
       item.appendChild(button);
     }
     container.appendChild(item);
@@ -1612,7 +1623,7 @@ function renderHistory(entries) {
 }
 
 async function openHistoryEntry(entry) {
-  if (runBusy || !entry?.results_csv) return;
+  if (runBusy || !entryHasExistingCsv(entry)) return;
   lastRun = entry;
   $("csv-path").value = entry.results_csv;
   await previewCsv({ deferCompartment: true });
@@ -1622,17 +1633,19 @@ function renderRecentRuns() {
   const list = $("recent-runs");
   list.replaceChildren();
   const outDir = $("output-dir").value.trim();
-  setText("ov-kpi-runs", String(recentRuns.length));
+  const validRuns = recentRuns.filter(entryHasExistingCsv);
+  setText("ov-kpi-runs", String(validRuns.length));
   setText("ov-kpi-runs-sub", outDir ? `Folder: ${outDir}` : "Select an output directory");
   if (outDir) setText("footer-workspace-path", outDir);
-  setText("workspace-summary", recentRuns.length ? `Saved in ${outDir}` : "No experiments yet. Choose New experiment to create your first run.");
-  setDisabled("resume-result-btn", runBusy || !recentRuns[0]?.results_csv);
+  setText("workspace-summary", validRuns.length ? `Saved in ${outDir}` : "No experiments yet. Choose New experiment to create your first run.");
+  setDisabled("resume-result-btn", runBusy || !validRuns[0]?.results_csv);
   for (const entry of recentRuns.slice(0, 4)) {
+    const exists = entryHasExistingCsv(entry);
     const row = document.createElement("article");
     row.className = "recent-run";
     const date = new Date(entry.timestamp_utc);
-    row.innerHTML = `<div><strong>${escapeHtml(entry.workflow_title)}</strong><span>${escapeHtml(Number.isNaN(date.getTime()) ? entry.timestamp_utc : date.toLocaleString())} · seed ${escapeHtml(String(entry.seed ?? "—"))}</span></div>`;
-    row.appendChild(actionButton("Open results", () => openHistoryEntry(entry), runBusy || !entry.results_csv));
+    row.innerHTML = `<div><strong>${escapeHtml(entry.workflow_title)}</strong><span>${escapeHtml(Number.isNaN(date.getTime()) ? entry.timestamp_utc : date.toLocaleString())} · seed ${escapeHtml(String(entry.seed ?? "—"))}${exists ? "" : " · CSV removed"}</span></div>`;
+    row.appendChild(actionButton(exists ? "Open results" : "Missing CSV", () => openHistoryEntry(entry), runBusy || !exists));
     list.appendChild(row);
   }
 }
@@ -1831,30 +1844,39 @@ function renderTable(columns, rows) {
   table.appendChild(tbody);
 }
 
-function drawGlucoseChart(preview) {
+function drawGlucoseChart(preview, digest = null) {
   const svg = $("glucose-chart");
   svg.replaceChildren();
   svg.dataset.renderMode = "immediate";
-  const rows = preview.rows || [];
-  const columns = preview.columns || [];
-  const glucoseIndex = firstIndex(columns, [
-    "glucose_actual_mgdl",
-    "glucose",
-    "cgm_mgdl",
-    "sensor_glucose_mgdl",
-    "glucose_mgdl"
-  ]);
-  const timeIndex = firstIndex(columns, ["time_minutes", "t_min", "minutes"]);
-  if (glucoseIndex < 0 || rows.length < 2) {
-    svg.appendChild(svgText(24, 40, "No glucose preview available."));
-    return;
+  svg.dataset.digestLoaded = String(Boolean(digest));
+
+  let pairs = [];
+  if (Array.isArray(digest?.trace) && digest.trace.length >= 2) {
+    pairs = digest.trace
+      .map((pt) => ({ g: Number(pt.glucose_mgdl), t: Number(pt.t_min) }))
+      .filter((item) => Number.isFinite(item.g) && Number.isFinite(item.t));
+  } else {
+    const rows = preview?.rows || [];
+    const columns = preview?.columns || [];
+    const glucoseIndex = firstIndex(columns, [
+      "glucose_actual_mgdl",
+      "glucose",
+      "cgm_mgdl",
+      "sensor_glucose_mgdl",
+      "glucose_mgdl"
+    ]);
+    const timeIndex = firstIndex(columns, ["time_minutes", "t_min", "minutes"]);
+    if (glucoseIndex < 0 || rows.length < 2) {
+      svg.appendChild(svgText(24, 40, "No glucose preview available."));
+      return;
+    }
+    pairs = rows
+      .map((row, idx) => ({
+        g: Number.parseFloat(row[glucoseIndex]),
+        t: timeIndex >= 0 ? Number.parseFloat(row[timeIndex]) : idx * 5
+      }))
+      .filter((item) => Number.isFinite(item.g));
   }
-  const pairs = rows
-    .map((row, idx) => ({
-      g: Number.parseFloat(row[glucoseIndex]),
-      t: timeIndex >= 0 ? Number.parseFloat(row[timeIndex]) : idx * 5
-    }))
-    .filter((item) => Number.isFinite(item.g));
   const values = pairs.map((item) => item.g);
   if (values.length < 2) {
     svg.appendChild(svgText(24, 40, "Glucose values are not numeric."));
@@ -1866,17 +1888,26 @@ function drawGlucoseChart(preview) {
   const pad = { left: 56, right: 20, top: 30, bottom: 38 };
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
-  const meanVal = values.reduce((acc, v) => acc + v, 0) / values.length;
+  const meanVal = digest?.summary?.mean_mgdl ?? (values.reduce((acc, v) => acc + v, 0) / values.length);
   const minY = Math.min(45, Math.floor((minVal - 5) / 10) * 10);
-  const maxY = Math.max(250, Math.ceil((maxVal + 10) / 10) * 10);
-  const xScale = (index) => pad.left + (index / (values.length - 1)) * (width - pad.left - pad.right);
+  const maxY = Math.max(250, Math.ceil((maxVal + 14) / 10) * 10);
+  const tStart = pairs[0].t;
+  const tEnd = pairs[pairs.length - 1].t;
+  const useTimeAxis = Number.isFinite(tStart) && Number.isFinite(tEnd) && tEnd > tStart;
+  const xForTime = (tVal, fallbackIdx = 0) => {
+    if (useTimeAxis) {
+      const u = Math.max(0, Math.min(1, (tVal - tStart) / (tEnd - tStart)));
+      return pad.left + u * (width - pad.left - pad.right);
+    }
+    return pad.left + (fallbackIdx / (values.length - 1)) * (width - pad.left - pad.right);
+  };
   const yScale = (value) =>
     pad.top + (1 - (value - minY) / (maxY - minY)) * (height - pad.top - pad.bottom);
 
   // Target 70-180 mg/dL zone
   svg.appendChild(svgRect(pad.left, yScale(180), width - pad.left - pad.right, yScale(70) - yScale(180), "#e6f5ec", 0.85));
 
-  for (const tick of [54, 70, 110, 180, 240]) {
+  for (const tick of [54, 70, 110, 180, 250]) {
     if (tick < minY || tick > maxY) continue;
     const stroke = tick === 70 ? "#b91c1c" : tick === 54 ? "#7f1d1d" : tick === 180 ? "#b45309" : "#d8e1e8";
     const dash = tick === 70 || tick === 180 ? "5 4" : tick === 54 ? "2 3" : "";
@@ -1887,26 +1918,55 @@ function drawGlucoseChart(preview) {
   svg.appendChild(svgLine(pad.left, pad.top, pad.left, height - pad.bottom, "#94a3b8", 1.2));
   svg.appendChild(svgLine(pad.left, height - pad.bottom, width - pad.right, height - pad.bottom, "#94a3b8", 1.2));
 
-  const points = values.map((value, index) => `${xScale(index).toFixed(1)},${yScale(value).toFixed(1)}`).join(" ");
+  const points = pairs.map((item, index) => `${xForTime(item.t, index).toFixed(1)},${yScale(item.g).toFixed(1)}`).join(" ");
   const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
   polyline.setAttribute("points", points);
   polyline.setAttribute("fill", "none");
   polyline.setAttribute("stroke", "#18587a");
-  polyline.setAttribute("stroke-width", "2.6");
+  polyline.setAttribute("stroke-width", "2.5");
   polyline.setAttribute("stroke-linejoin", "round");
   polyline.setAttribute("stroke-linecap", "round");
   svg.appendChild(polyline);
 
-  const tStart = pairs[0].t;
-  const tEnd = pairs[pairs.length - 1].t;
-  if (Number.isFinite(tStart) && Number.isFinite(tEnd) && tEnd > tStart) {
+  // Overlay annotated episode keyframes (Meals, Peak, Nadir, Safety Guard) when digest is present
+  if (Array.isArray(digest?.keyframes) && useTimeAxis) {
+    const colorMap = { nadir: "#b91c1c", peak: "#b45309", meal: "#334bb1", safety: "#1b6948" };
+    for (const kf of digest.keyframes.slice(0, 8)) {
+      const kx = xForTime(Number(kf.time_min));
+      const ky = yScale(Number(kf.glucose_mgdl));
+      if (!Number.isFinite(kx) || !Number.isFinite(ky)) continue;
+      const col = colorMap[kf.kind] || "#334bb1";
+      if (kf.kind === "meal") {
+        svg.appendChild(svgLine(kx, pad.top + 4, kx, height - pad.bottom, col, 1, "2 3"));
+      }
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      dot.setAttribute("cx", kx.toFixed(1));
+      dot.setAttribute("cy", ky.toFixed(1));
+      dot.setAttribute("r", kf.kind === "nadir" || kf.kind === "peak" ? "4.6" : "3.8");
+      dot.setAttribute("fill", col);
+      dot.setAttribute("stroke", "#ffffff");
+      dot.setAttribute("stroke-width", "1.4");
+      svg.appendChild(dot);
+
+      if (kf.kind === "nadir" || kf.kind === "peak") {
+        const lbl = svgText(Math.min(width - 108, Math.max(pad.left + 4, kx - 26)), kf.kind === "peak" ? Math.max(pad.top + 11, ky - 8) : Math.min(height - pad.bottom - 4, ky + 14), kf.label);
+        lbl.setAttribute("fill", col);
+        lbl.setAttribute("font-weight", "600");
+        lbl.setAttribute("font-size", "10.5");
+        svg.appendChild(lbl);
+      }
+    }
+  }
+
+  if (useTimeAxis) {
     svg.appendChild(svgText(pad.left, height - 11, `${Math.round(tStart)} min`));
     svg.appendChild(svgText(Math.round((pad.left + width - pad.right) / 2) - 24, height - 11, `${Math.round((tStart + tEnd) / 2)} min`));
-    svg.appendChild(svgText(width - pad.right - 52, height - 11, `${Math.round(tEnd)} min`));
+    svg.appendChild(svgText(width - pad.right - 56, height - 11, `${Math.round(tEnd)} min`));
   } else {
     svg.appendChild(svgText(pad.left, height - 11, "Bounded preview samples"));
   }
-  svg.appendChild(svgText(pad.left, 19, `Mean ${meanVal.toFixed(1)} · Range ${minVal.toFixed(0)}–${maxVal.toFixed(0)} mg/dL`));
+  const fullTag = digest ? `Volledige run (${digest.row_count} stappen)` : "Preview";
+  svg.appendChild(svgText(pad.left, 19, `${fullTag} · Gem. ${Number(meanVal).toFixed(1)} · Bereik ${minVal.toFixed(0)}–${maxVal.toFixed(0)} mg/dL`));
   svg.appendChild(svgText(width - 154, 19, "Target zone: 70–180 mg/dL"));
 }
 
@@ -2076,6 +2136,322 @@ function renderAiAnswer(payload) {
   }
 
   appendReadableText(container, payload.answer || "No answer returned.");
+}
+
+function resetMedgemmaStudio() {
+  const tirSvg = $("medgemma-tir-svg");
+  const griSvg = $("medgemma-gri-svg");
+  const kfBox = $("medgemma-keyframes");
+  const narBox = $("medgemma-narrative-card");
+  if (tirSvg) tirSvg.replaceChildren(svgText(12, 62, "Laad een CSV om de 5-bands verdeling te tonen."));
+  if (griSvg) griSvg.replaceChildren(svgText(12, 62, "Laad een CSV om GRI, LBGI en HBGI te tonen."));
+  setText("medgemma-tir-caption", "Battelino et al. (2019)");
+  const pill = $("medgemma-gri-zone-pill");
+  if (pill) {
+    pill.className = "medgemma-badge";
+    pill.textContent = "Nog niet geladen";
+  }
+  if (kfBox) {
+    kfBox.hidden = true;
+    kfBox.replaceChildren();
+  }
+  if (narBox) {
+    narBox.innerHTML = `<p class="muted">Zodra een resultaat-CSV geladen is, verschijnt hier direct de deterministische samenvatting en kun je met één klik een numeriek gecontroleerde MedGemma 2-uitleg genereren.</p>`;
+  }
+}
+
+function renderMedgemmaTirBar(digest) {
+  const svg = $("medgemma-tir-svg");
+  if (!svg || !digest?.bands) return;
+  svg.replaceChildren();
+  const b = digest.bands;
+  const segments = [
+    { label: "<54", pct: Number(b.vlow_lt54_pct || 0), color: "#881337" },
+    { label: "54–69", pct: Number(b.low_54_69_pct || 0), color: "#dc2626" },
+    { label: "70–180 (TIR)", pct: Number(b.tir_70_180_pct || 0), color: "#15803d" },
+    { label: "181–250", pct: Number(b.high_181_250_pct || 0), color: "#d97706" },
+    { label: ">250", pct: Number(b.vhigh_gt250_pct || 0), color: "#92400e" }
+  ];
+  setText(
+    "medgemma-tir-caption",
+    `TIR ${Number(b.tir_70_180_pct || 0).toFixed(1)}% · TBR ${Number(b.tbr_lt70_pct || 0).toFixed(1)}%`
+  );
+
+  const barX = 10;
+  const barY = 18;
+  const barW = 440;
+  const barH = 30;
+  svg.appendChild(svgRect(barX, barY, barW, barH, "#edf2f6", 1));
+
+  let curX = barX;
+  for (const seg of segments) {
+    const w = Math.max(0, (seg.pct / 100) * barW);
+    if (w > 0.4) {
+      const r = svgRect(curX, barY, w, barH, seg.color, 0.92);
+      svg.appendChild(r);
+      if (w >= 42) {
+        const t = svgText(curX + w / 2 - 15, barY + 19, `${seg.pct.toFixed(1)}%`);
+        t.setAttribute("fill", "#ffffff");
+        t.setAttribute("font-weight", "700");
+        t.setAttribute("font-size", "11");
+        svg.appendChild(t);
+      }
+    }
+    curX += w;
+  }
+
+  // Legend row underneath stacked bar
+  let lx = 10;
+  for (const seg of segments) {
+    svg.appendChild(svgRect(lx, 66, 9, 9, seg.color, 0.95));
+    const lt = svgText(lx + 13, 74, `${seg.label}: ${seg.pct.toFixed(1)}%`);
+    lt.setAttribute("font-size", "10.5");
+    lt.setAttribute("fill", "#2e414d");
+    svg.appendChild(lt);
+    lx += seg.label.includes("TIR") ? 112 : 82;
+  }
+  const foot = svgText(
+    10,
+    102,
+    `Consensusdoel: TIR >70%, TBR <70 mg/dL <4%, <54 mg/dL <1% (${digest.integration_method === "trapezoidal_continuous_time" ? "continue tijdintegratie" : "steekproeffractie"})`
+  );
+  foot.setAttribute("font-size", "10");
+  foot.setAttribute("fill", "#586b77");
+  svg.appendChild(foot);
+}
+
+function renderMedgemmaGriGauge(digest) {
+  const svg = $("medgemma-gri-svg");
+  const pill = $("medgemma-gri-zone-pill");
+  if (!svg || !digest?.summary) return;
+  svg.replaceChildren();
+  const s = digest.summary;
+  const gri = Math.max(0, Math.min(100, Number(s.gri || 0)));
+  if (pill) {
+    const cls = gri <= 20 ? "good" : gri <= 40 ? "medgemma-badge" : gri <= 60 ? "warn" : "danger";
+    pill.className = cls === "medgemma-badge" ? "medgemma-badge" : `medgemma-badge ${cls}`;
+    pill.textContent = `${s.gri_zone_label} · GRI ${gri.toFixed(1)}`;
+  }
+
+  const zones = [
+    { label: "A", w: 0.2, col: "#16a34a" },
+    { label: "B", w: 0.2, col: "#65a30d" },
+    { label: "C", w: 0.2, col: "#eab308" },
+    { label: "D", w: 0.2, col: "#ea580c" },
+    { label: "E", w: 0.2, col: "#dc2626" }
+  ];
+  const gx = 10;
+  const gy = 22;
+  const gw = 340;
+  const gh = 20;
+  let cx = gx;
+  for (const z of zones) {
+    const zw = z.w * gw;
+    svg.appendChild(svgRect(cx, gy, zw - 1.5, gh, z.col, 0.85));
+    const zt = svgText(cx + zw / 2 - 4, gy + 14, z.label);
+    zt.setAttribute("fill", "#ffffff");
+    zt.setAttribute("font-size", "10.5");
+    zt.setAttribute("font-weight", "700");
+    svg.appendChild(zt);
+    cx += zw;
+  }
+
+  // Pointer needle for exact GRI
+  const px = gx + (gri / 100) * gw;
+  svg.appendChild(svgLine(px, gy - 5, px, gy + gh + 5, "#101c24", 2.4));
+
+  const kpiRows = [
+    [`LBGI: ${Number(s.lbgi || 0).toFixed(2)}`, `HBGI: ${Number(s.hbgi || 0).toFixed(2)}`],
+    [`CV: ${Number(s.cv_pct || 0).toFixed(1)}% (doel <=36%)`, `GMI: ${Number(s.gmi_pct || 0).toFixed(2)}%`]
+  ];
+  const r1a = svgText(10, 68, kpiRows[0][0]);
+  const r1b = svgText(185, 68, kpiRows[0][1]);
+  const r2a = svgText(10, 92, kpiRows[1][0]);
+  const r2b = svgText(185, 92, kpiRows[1][1]);
+  for (const node of [r1a, r1b, r2a, r2b]) {
+    node.setAttribute("font-size", "11");
+    node.setAttribute("fill", "#2e414d");
+    svg.appendChild(node);
+  }
+}
+
+function jumpTwinToMinute(targetMin) {
+  if (!Number.isFinite(targetMin) || !compartmentTimeline?.available) return;
+  const twinSlider = $("digital-twin-time");
+  if (twinSlider) {
+    digitalTwinMinutes = Math.max(Number(twinSlider.min || 0), Math.min(Number(twinSlider.max || 1440), targetMin));
+    twinSlider.value = String(Math.round(digitalTwinMinutes));
+    setText("digital-twin-time-label", `${Math.round(digitalTwinMinutes)} min`);
+    activateCompartmentMode("twin");
+    $("compartment-viewer")?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function renderMedgemmaKeyframes(digest) {
+  const box = $("medgemma-keyframes");
+  if (!box) return;
+  box.replaceChildren();
+  const kfs = Array.isArray(digest?.keyframes) ? digest.keyframes : [];
+  if (!kfs.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  for (const kf of kfs) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `medgemma-chip kind-${escapeHtml(kf.kind)}`;
+    btn.textContent = `${kf.label} @ ${Math.round(Number(kf.time_min))} min`;
+    btn.title = "Klik om de Digital Twin fysiologiekaart naar dit tijdstip te verplaatsen";
+    btn.addEventListener("click", () => jumpTwinToMinute(Number(kf.time_min)));
+    box.appendChild(btn);
+  }
+}
+
+function renderMedgemmaNarrative(payload) {
+  const card = $("medgemma-narrative-card");
+  if (!card || !payload?.explanation) return;
+  card.replaceChildren();
+
+  const exp = payload.explanation;
+  const langNl = (payload.language || "nl") === "nl";
+  const strip = document.createElement("div");
+  strip.className = "medgemma-meta-strip";
+
+  const modelBadge = document.createElement("span");
+  modelBadge.className = payload.ai_status === "medgemma_ready" ? "medgemma-badge good" : "medgemma-badge warn";
+  modelBadge.textContent = payload.ai_status === "medgemma_ready"
+    ? `MedGemma 2 actief (${payload.model_used})`
+    : payload.ai_status === "digest_only"
+      ? (langNl ? "Deterministische SDK-analyse" : "Deterministic SDK briefing")
+      : (langNl ? "Deterministische fallback (MedGemma 2 nog niet geladen)" : "Deterministic fallback");
+  strip.appendChild(modelBadge);
+
+  const groundBadge = document.createElement("span");
+  groundBadge.className = payload.is_numerically_grounded ? "medgemma-badge good" : "medgemma-badge warn";
+  groundBadge.textContent = payload.is_numerically_grounded
+    ? (langNl ? "Numerieke audit: 100% gegrond op CSV" : "Numeric audit: 100% grounded")
+    : (langNl ? "Ongegronde getallen gefilterd" : "Ungrounded numbers filtered");
+  strip.appendChild(groundBadge);
+
+  const scopeBadge = document.createElement("span");
+  scopeBadge.className = "medgemma-badge";
+  scopeBadge.textContent = "Research only · geen medisch hulpmiddel";
+  strip.appendChild(scopeBadge);
+  card.appendChild(strip);
+
+  if (payload.ai_status_message) {
+    const statusNote = document.createElement("p");
+    statusNote.className = "field-help";
+    statusNote.style.marginBottom = "0.55rem";
+    statusNote.textContent = payload.ai_status_message;
+    card.appendChild(statusNote);
+  }
+
+  const h4 = document.createElement("p");
+  h4.className = "medgemma-headline";
+  h4.textContent = exp.headline || "";
+  card.appendChild(h4);
+
+  const summary = document.createElement("p");
+  summary.className = "medgemma-exec-summary";
+  summary.textContent = exp.executive_summary || "";
+  card.appendChild(summary);
+
+  const cards = Array.isArray(exp.phase_cards) ? exp.phase_cards : [];
+  if (cards.length) {
+    const grid = document.createElement("div");
+    grid.className = "medgemma-phase-grid";
+    for (const c of cards) {
+      const box = document.createElement("div");
+      box.className = "medgemma-phase-card";
+      box.innerHTML = `
+        <h4>${escapeHtml(c.phase || "")}</h4>
+        <p><strong>${langNl ? "Observatie" : "Observation"}:</strong> ${escapeHtml(c.observation || "")}</p>
+        <p><strong>${langNl ? "Hypothese" : "Hypothesis"}:</strong> ${escapeHtml(c.hypothesis || "")}</p>
+      `;
+      grid.appendChild(box);
+    }
+    card.appendChild(grid);
+  }
+
+  const checks = Array.isArray(exp.next_checks) ? exp.next_checks : [];
+  if (checks.length) {
+    const chkTitle = document.createElement("strong");
+    chkTitle.style.fontSize = "0.84rem";
+    chkTitle.textContent = langNl ? "Aanbevolen vervolgchecks in de workbench:" : "Recommended workbench follow-up checks:";
+    card.appendChild(chkTitle);
+    const ol = document.createElement("ol");
+    ol.className = "medgemma-checks-list";
+    for (const item of checks) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      ol.appendChild(li);
+    }
+    card.appendChild(ol);
+  }
+}
+
+async function loadMedgemmaVisualDigest(csv, expectedRequestId = null) {
+  if (!csv) return;
+  try {
+    const lang = $("medgemma-lang")?.value || "nl";
+    const payload = await call("explain_results_medgemma", {
+      csv,
+      language: lang,
+      digestOnly: true
+    });
+    if (expectedRequestId !== null && expectedRequestId !== previewRequestId) return;
+    lastMedgemmaPayload = payload;
+    if (lastPreview && payload.digest) {
+      drawGlucoseChart(lastPreview, payload.digest);
+    }
+    renderMedgemmaTirBar(payload.digest);
+    renderMedgemmaGriGauge(payload.digest);
+    renderMedgemmaKeyframes(payload.digest);
+    renderMedgemmaNarrative(payload);
+  } catch (_err) {
+    // Non-blocking: standard preview remains usable even if digest fails
+  }
+}
+
+async function explainResultsWithMedgemma() {
+  const csv = $("csv-path")?.value.trim();
+  if (!csv || medgemmaBusy || runBusy) return;
+  medgemmaBusy = true;
+  refreshActionAvailability();
+  const lang = $("medgemma-lang")?.value || "nl";
+  const narCard = $("medgemma-narrative-card");
+  if (narCard) {
+    narCard.innerHTML = `<p class="muted">${lang === "nl" ? "MedGemma 2 analyseert de deterministische run-telemetrie lokaal via Ollama..." : "MedGemma 2 is analyzing the deterministic run telemetry locally..."}</p>`;
+  }
+  try {
+    const rawModel = $("ai-model")?.value.trim() || "";
+    const modelForMedgemma = rawModel.toLowerCase().includes("medgemma2") ? rawModel : null;
+    const payload = await call("explain_results_medgemma", {
+      csv,
+      model: modelForMedgemma,
+      host: $("ai-host")?.value.trim() || "http://127.0.0.1:11434",
+      language: lang,
+      digestOnly: false,
+      question: $("medgemma-focus")?.value.trim() || null
+    });
+    lastMedgemmaPayload = payload;
+    if (lastPreview && payload.digest) {
+      drawGlucoseChart(lastPreview, payload.digest);
+    }
+    renderMedgemmaTirBar(payload.digest);
+    renderMedgemmaGriGauge(payload.digest);
+    renderMedgemmaKeyframes(payload.digest);
+    renderMedgemmaNarrative(payload);
+  } catch (error) {
+    if (narCard) {
+      narCard.innerHTML = `<p class="muted">${escapeHtml(errorMessage(error))}</p>`;
+    }
+  } finally {
+    medgemmaBusy = false;
+    refreshActionAvailability();
+  }
 }
 
 function appendReadableText(container, text) {
@@ -2740,7 +3116,7 @@ function refreshActionAvailability() {
   const fmiValid = pathHasExtension(fmiModel, ["fmu"]);
 
   setDisabled("run-btn", runBusy || researchBusy || aiBusy || !engineCompatible || !selectedWorkflow || !outputDir || !seedValid);
-  setDisabled("resume-result-btn", runBusy || !recentRuns[0]?.results_csv);
+  setDisabled("resume-result-btn", runBusy || !recentRuns.some(entryHasExistingCsv));
   setDisabled("new-run-btn", runBusy);
   setDisabled("result-folder-btn", previewBusy || !lastRun?.output_dir);
   for (const id of ["output-dir", "seed", "run-auto-prepare", "run-auto-ai", "settings-save-btn", "settings-reset-btn"]) setDisabled(id, runBusy);
@@ -2767,6 +3143,13 @@ function refreshActionAvailability() {
   setDisabled("portfolio-manifest-btn", !lastScientificPortfolio?.manifest_json_path);
   setDisabled("portfolio-reveal-btn", !lastScientificPortfolio?.output_dir);
   setDisabled("ai-ask-btn", aiBusy || runBusy || researchBusy || previewBusy || !aiQuestionValid);
+  setDisabled("medgemma-explain-btn", medgemmaBusy || aiBusy || runBusy || previewBusy || !csvValid);
+  if ($("medgemma-explain-btn")) {
+    const nl = ($("medgemma-lang")?.value || "nl") === "nl";
+    $("medgemma-explain-btn").textContent = medgemmaBusy
+      ? (nl ? "MedGemma 2 verwoordt..." : "MedGemma 2 explaining...")
+      : (nl ? "Verklaar met MedGemma 2" : "Explain with MedGemma 2");
+  }
   $("ai-ask-btn").textContent = aiBusy
     ? "Analyzing..."
     : csvValid
@@ -3723,9 +4106,25 @@ $("digital-twin-speed").addEventListener("change", (event) => {
 
 $("run-btn").addEventListener("click", runSelectedWorkflow);
 $("new-run-btn").addEventListener("click", () => setActiveView("run"));
-$("resume-result-btn").addEventListener("click", () => openHistoryEntry(recentRuns[0]));
+$("resume-result-btn").addEventListener("click", () => {
+  const latestValid = recentRuns.find(entryHasExistingCsv);
+  if (latestValid) void openHistoryEntry(latestValid);
+});
 $("result-folder-btn").addEventListener("click", () => revealPath(lastRun?.output_dir, "results-status"));
-$("result-ai-btn").addEventListener("click", () => setActiveView("ai"));
+$("result-ai-btn").addEventListener("click", () => {
+  if ($("medgemma-results-studio") && $("csv-path")?.value.trim()) {
+    $("medgemma-results-studio").scrollIntoView({ block: "start" });
+    void explainResultsWithMedgemma();
+  } else {
+    setActiveView("ai");
+  }
+});
+$("medgemma-explain-btn")?.addEventListener("click", explainResultsWithMedgemma);
+$("medgemma-lang")?.addEventListener("change", () => {
+  refreshActionAvailability();
+  const csv = $("csv-path")?.value.trim();
+  if (csv && !medgemmaBusy) void loadMedgemmaVisualDigest(csv);
+});
 $("result-package-btn").addEventListener("click", () => setActiveView("reproducibility"));
 $("view-results-btn").addEventListener("click", async () => {
   setActiveView("results");
@@ -4447,8 +4846,10 @@ for (const id of ["foundation-glucofm-train-source", "foundation-glucofm-train-o
 // ============================================================================
 let forecastingSnapshot = null;
 let forecastingSandboxResult = null;
+let forecastingMcuFanResult = null;
 let forecastingStudyEpoch = 0;
 let forecastingSandboxEpoch = 0;
+let forecastingMcuFanEpoch = 0;
 let forecastingRequestedStudyDir = null;
 let activeForecastingChartTab = "accuracy";
 let activeForecastingTableTab = "summary";
@@ -4466,6 +4867,7 @@ function refreshForecastingActionAvailability(operationBusy) {
   const hasStudyDir = Boolean($("forecasting-study-dir")?.value.trim());
   const hasEdgeBundle = Boolean($("forecasting-edge-bundle")?.value.trim());
   const sourceReady = !needsPath || hasDataPath;
+  const isNativeMcuTab = activeForecastingChartTab === "mcu_fan";
 
   setDisabled("forecasting-study-dir-browse-btn", operationBusy);
   setDisabled("forecasting-data-path-browse-btn", operationBusy || dataset === "iints_virtual");
@@ -4477,7 +4879,7 @@ function refreshForecastingActionAvailability(operationBusy) {
   setDisabled("forecasting-open-report-btn", !forecastingSnapshot?.report_md_path);
   setDisabled("forecasting-open-dashboard-btn", !forecastingSnapshot?.dashboard_png_path);
   setDisabled("forecasting-reveal-study-btn", !forecastingSnapshot?.study_loaded);
-  setDisabled("forecasting-predict-window-btn", operationBusy || !engineCompatible);
+  setDisabled("forecasting-predict-window-btn", operationBusy || (!isNativeMcuTab && !engineCompatible));
   setDisabled("forecasting-edge-bundle-browse-btn", operationBusy);
   setDisabled("forecasting-edge-bench-btn", operationBusy || !engineCompatible || !hasEdgeBundle);
 }
@@ -4791,6 +5193,72 @@ async function evaluateForecastingSandboxWindow({ silentStatus = false } = {}) {
   }
 }
 
+async function evaluateForecastingMcuFan({ silentStatus = false } = {}) {
+  const generation = ++forecastingMcuFanEpoch;
+  const raw = $("forecasting-window-values").value.trim();
+  const values = raw
+    .split(",")
+    .map((part) => Number.parseFloat(part.trim()))
+    .filter((num) => !Number.isNaN(num));
+  if (values.length !== 12) {
+    if (!silentStatus) {
+      setText("forecasting-status", `Native Rust INT8 fan requires exactly 12 comma-separated CGM readings (got ${values.length}).`);
+    }
+    return;
+  }
+  const [perturbation, sevRaw] = ($("forecasting-window-perturbation").value || "clean:0").split(":");
+  const severity = Number.parseFloat(sevRaw || "0");
+  const basalUHr = Number.parseFloat($("forecasting-mcu-basal")?.value || "0.85");
+  const bolusU = Number.parseFloat($("forecasting-mcu-bolus-u")?.value || "0");
+  const bolusMinutesAgo = Number.parseInt($("forecasting-mcu-bolus-ago")?.value || "20", 10);
+  const mealCarbsG = Number.parseFloat($("forecasting-mcu-carbs-g")?.value || "0");
+  const mealMinutesAgo = Number.parseInt($("forecasting-mcu-meal-ago")?.value || "30", 10);
+
+  try {
+    const res = await call("predict_mcu_int8_fan", {
+      request: {
+        values,
+        perturbation,
+        severity,
+        basalUHr: Number.isFinite(basalUHr) ? basalUHr : 0.85,
+        bolusU: Number.isFinite(bolusU) ? bolusU : 0.0,
+        bolusMinutesAgo: Number.isFinite(bolusMinutesAgo) ? bolusMinutesAgo : 20,
+        mealCarbsG: Number.isFinite(mealCarbsG) ? mealCarbsG : 0.0,
+        mealMinutesAgo: Number.isFinite(mealMinutesAgo) ? mealMinutesAgo : 30,
+        minuteOfDay: 480
+      }
+    });
+    if (generation !== forecastingMcuFanEpoch) return;
+    forecastingMcuFanResult = res;
+    if (activeForecastingChartTab === "mcu_fan") {
+      renderForecastingChart("mcu_fan");
+    }
+    if (!silentStatus) {
+      const selKey = $("forecasting-mcu-model")?.value || "micro_c12_fault_kd";
+      const m = (res.models || []).find((item) => item.key === selKey) || (res.models || [])[0];
+      const pk = res.pkpd_origin_state || {};
+      if (m) {
+        const fanLine = (res.horizons_minutes || [15, 30, 60, 90])
+          .map((hor, idx) => `+${hor}m=${formatNum(m.perturbed_median_mgdl[idx], 1)} [${formatNum(m.pi90_lower_mgdl[idx], 0)}, ${formatNum(m.pi90_upper_mgdl[idx], 0)}] (P<70=${(100 * Number(m.hypo_prob[idx])).toFixed(1)}%)`)
+          .join(" · ");
+        setText(
+          "forecasting-status",
+          [
+            `Native #![no_std] Rust INT8 fan (${m.label}, ${formatNum(m.latency_us, 1)} µs, clinical_use=false):`,
+            `Sensor state: ${res.perturbation_label} | Causal PK/PD @ t=0: IOB=${formatNum(pk.iob_units, 2)} U, COB=${formatNum(pk.cob_grams, 1)} g`,
+            fanLine
+          ].join("\n")
+        );
+      }
+    }
+  } catch (error) {
+    if (generation !== forecastingMcuFanEpoch) return;
+    if (!silentStatus) {
+      setText("forecasting-status", `Native Rust INT8 fan failed: ${errorMessage(error)}`);
+    }
+  }
+}
+
 async function runForecastingEdgeBenchmarkAction() {
   if (runBusy || researchBusy || aiBusy) return;
   const bundlePath = $("forecasting-edge-bundle").value.trim();
@@ -4907,9 +5375,15 @@ function renderForecastingEvidenceTable(tab) {
   } else if (tab === "paired") {
     setText(
       "forecasting-table-caption",
-      "Subject-level paired differences (Candidate − Reference MAE per subject, bootstrap 95% CI, and two-sided Wilcoxon signed-rank p-value)."
+      "Subject-level paired differences (Candidate − Reference MAE per subject, 95% BCa confidence interval on ΔMAE, and two-sided exact permutation / Wilcoxon Holm p-values)."
     );
+    const intervalRows = (snap.temporal_interval_paired || []).map((r) => ({
+      ...r,
+      candidate_model: `${String(r.model_id || "").replace("iints-", "").replace("-glucose-v1", "")} (${r.candidate_setting} @ +${r.fixed_horizon_minutes}m)`,
+      reference_model: `${String(r.model_id || "").replace("iints-", "").replace("-glucose-v1", "")} (${r.reference_setting} @ +${r.fixed_horizon_minutes}m)`
+    }));
     const combined = [
+      ...intervalRows,
       ...(snap.vs_persistence_table || []),
       ...(snap.vs_ridge_table || []).filter((r) => r.candidate_model !== r.reference_model)
     ];
@@ -4921,7 +5395,7 @@ function renderForecastingEvidenceTable(tab) {
         { key: "n_subjects", label: "Paired subjects" },
         { key: "mean_delta_mae", label: "Mean ΔMAE (mg/dL)", format: (r) => formatNum(r.mean_delta_mae, 3) },
         { key: "hodges_lehmann_delta", label: "Hodges–Lehmann Δ", format: (r) => formatNum(r.hodges_lehmann_delta ?? r.median_delta_mae, 3) },
-        { key: "ci95_delta_low", label: "95% BCa CI", format: (r) => `[${formatNum(r.ci95_delta_low ?? r.ci95_low, 3)}, ${formatNum(r.ci95_delta_high ?? r.ci95_high, 3)}]` },
+        { key: "ci95_delta_low", label: "95% BCa CI (ΔMAE)", format: (r) => `[${formatNum(r.ci95_delta_low ?? r.ci95_low, 3)}, ${formatNum(r.ci95_delta_high ?? r.ci95_high, 3)}]` },
         { key: "rank_biserial_r", label: "Rank-biserial r", format: (r) => formatNum(r.rank_biserial_r, 3) },
         { key: "subjects_improved", label: "Improved", format: (r) => `${r.subjects_improved ?? "—"} / ${r.n_subjects ?? "—"}` },
         {
@@ -4946,7 +5420,7 @@ function renderForecastingEvidenceTable(tab) {
   } else if (tab === "glycemic") {
     setText(
       "forecasting-table-caption",
-      "Held-out test error stratified by ground-truth target glycemic zone (<70 mg/dL hypoglycemia, 70–180 mg/dL target, >180 mg/dL hyperglycemia)."
+      "Held-out test error and Conformal Prediction Interval (PI) coverage stratified by ground-truth target zone (<70 hypoglycemia, 70–180 target, >180 hyperglycemia)."
     );
     renderSimpleRecordsTable(
       tableEl,
@@ -4956,7 +5430,20 @@ function renderForecastingEvidenceTable(tab) {
         { key: "n_samples", label: "Windows" },
         { key: "mae", label: "MAE (mg/dL)", format: (r) => formatNum(r.mae, 3) },
         { key: "rmse", label: "RMSE (mg/dL)", format: (r) => formatNum(r.rmse, 3) },
-        { key: "median_abs_error", label: "MedAE (mg/dL)", format: (r) => formatNum(r.median_abs_error, 3) }
+        { key: "median_abs_error", label: "MedAE (mg/dL)", format: (r) => formatNum(r.median_abs_error, 3) },
+        {
+          key: "empirical_coverage_pct",
+          label: "PI Coverage %",
+          format: (r) =>
+            r.empirical_coverage_pct == null && r.coverage_90_pct == null
+              ? "—"
+              : `${formatNum(r.empirical_coverage_pct ?? r.coverage_90_pct, 1)}%`
+        },
+        {
+          key: "mean_interval_width_mgdl",
+          label: "PI Width (mg/dL)",
+          format: (r) => (r.mean_interval_width_mgdl == null ? "—" : formatNum(r.mean_interval_width_mgdl, 2))
+        }
       ],
       snap.by_glycemic_range || []
     );
@@ -4999,30 +5486,147 @@ function renderForecastingEvidenceTable(tab) {
   } else if (tab === "edge") {
     setText(
       "forecasting-table-caption",
-      "Exported ONNX opset-17 / JSON edge bundles: numerical parity against PyTorch and single-sample (batch-size-1) latency."
+      "Architecture cost & edge deployment summary: parameter count, ONNX/bundle size, numerical parity vs PyTorch, memory footprint, and batch-size-1 Jetson latency."
     );
+    const edgeRows = (snap.architecture_costs && snap.architecture_costs.length)
+      ? snap.architecture_costs
+      : (snap.edge_summary || []);
     renderSimpleRecordsTable(
       tableEl,
       [
         { key: "model_id", label: "Model" },
+        { key: "history_minutes", label: "Lookback", format: (r) => (r.history_minutes == null ? "60m" : `${r.history_minutes}m`) },
+        { key: "horizon_minutes", label: "Horizon", format: (r) => (r.horizon_minutes == null ? "+30m" : `+${r.horizon_minutes}m`) },
+        { key: "n_parameters", label: "Params", format: (r) => (r.n_parameters == null ? "—" : Number(r.n_parameters).toLocaleString()) },
+        { key: "onnx_kb", label: "ONNX (KB)", format: (r) => (r.onnx_kb == null ? "—" : formatNum(r.onnx_kb, 1)) },
         { key: "runtime", label: "Execution runtime" },
-        { key: "onnx_status", label: "ONNX export" },
         { key: "max_parity_diff_mgdl", label: "Max |Δ| (mg/dL)", format: (r) => formatNum(r.max_parity_diff_mgdl, 6) },
-        { key: "parity_passed", label: "Parity pass", format: (r) => (r.parity_passed ? "PASS" : "FAIL") },
+        { key: "parity_passed", label: "Parity pass", format: (r) => (r.parity_passed == null ? "—" : (r.parity_passed ? "PASS" : "FAIL")) },
         { key: "median_latency_ms", label: "P50 (ms)", format: (r) => formatNum(r.median_latency_ms, 4) },
-        { key: "p95_latency_ms", label: "P95 (ms)", format: (r) => formatNum(r.p95_latency_ms, 4) },
         { key: "p99_latency_ms", label: "P99 (ms)", format: (r) => formatNum(r.p99_latency_ms, 4) },
-        { key: "peak_ram_mb", label: "Peak RSS (MB)", format: (r) => formatNum(r.peak_ram_mb, 2) }
+        { key: "peak_ram_mb", label: "Peak RSS (MB)", format: (r) => formatNum(r.peak_ram_mb, 2) },
+        { key: "cuda_allocated_mb", label: "CUDA (MB)", format: (r) => (r.cuda_allocated_mb == null ? "—" : formatNum(r.cuda_allocated_mb, 2)) }
       ],
-      snap.edge_summary || []
+      edgeRows
+    );
+  } else if (tab === "intervals") {
+    setText(
+      "forecasting-table-caption",
+      "Common-origin matched multi-horizon, lookback-window, and sampling-cadence grid across all 4 architectures with disjoint split-conformal Prediction Intervals (PI)."
+    );
+    renderSimpleRecordsTable(
+      tableEl,
+      [
+        { key: "sample_interval_minutes", label: "Cadence", format: (r) => `${r.sample_interval_minutes ?? 5}m` },
+        { key: "history_minutes", label: "Lookback", format: (r) => `${r.history_minutes ?? 60}m` },
+        { key: "horizon_minutes", label: "Horizon", format: (r) => `+${r.horizon_minutes ?? 30}m` },
+        { key: "model_id", label: "Model" },
+        { key: "matched_n_samples", label: "Matched N", format: (r) => String(r.matched_n_samples ?? r.n_samples ?? "—") },
+        { key: "window_availability_pct", label: "Avail %", format: (r) => (r.window_availability_pct == null ? "—" : `${formatNum(r.window_availability_pct, 1)}%`) },
+        { key: "n_parameters", label: "Params", format: (r) => (r.n_parameters == null ? "—" : Number(r.n_parameters).toLocaleString()) },
+        { key: "mae", label: "MAE (mg/dL)", format: (r) => formatNum(r.mae, 3) },
+        { key: "risk_space_rmse", label: "Risk RMSE", format: (r) => formatNum(r.risk_space_rmse, 3) },
+        {
+          key: "empirical_coverage_pct",
+          label: "PI Cov %",
+          format: (r) => `${formatNum(r.empirical_coverage_pct ?? r.coverage_90_pct, 1)}%`
+        },
+        {
+          key: "min_subject_pi_coverage_pct",
+          label: "Min Subj PI %",
+          format: (r) => (r.min_subject_pi_coverage_pct == null ? "—" : `${formatNum(r.min_subject_pi_coverage_pct, 1)}%`)
+        },
+        { key: "mean_interval_width_mgdl", label: "PI Width (mg/dL)", format: (r) => formatNum(r.mean_interval_width_mgdl, 2) },
+        { key: "median_latency_ms", label: "P50 (ms)", format: (r) => formatNum(r.median_latency_ms, 3) }
+      ],
+      snap.temporal_grid || []
     );
   }
+}
+
+function drawForecastingIntervalsCanvas(ctx, w, h, snap) {
+  const grid = Array.isArray(snap.temporal_grid) ? snap.temporal_grid : [];
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>Multi-horizon degradation &amp; split-conformal prediction interval growth</h3>" +
+    "<p>Left: held-out MAE (mg/dL) across forecast horizons (+15 to +120 min). Right: distribution-free conformal interval width (mg/dL) as lead time expands.</p>";
+
+  if (!grid.length) {
+    drawEmptyForecastingCanvas(
+      ctx,
+      w,
+      h,
+      "No multi-horizon temporal interval grid in this folder. Run a Temporal Interval Sweep in Remote Jetson."
+    );
+    return;
+  }
+
+  const palette = ["#1b4965", "#2a7f62", "#b45309", "#9b2226"];
+  const models = [...new Set(grid.map((r) => r.model_id))];
+  const histories = [...new Set(grid.map((r) => Number(r.history_minutes || 60)))].sort((a, b) => a - b);
+  const primaryHist = histories.includes(60) ? 60 : histories[0];
+  const primaryCad = Number(grid[0]?.sample_interval_minutes || 5);
+  const sub = grid.filter(
+    (r) => Number(r.history_minutes || 60) === primaryHist && Number(r.sample_interval_minutes || 5) === primaryCad
+  );
+  const horizons = [...new Set(sub.map((r) => Number(r.horizon_minutes || 30)))].sort((a, b) => a - b);
+
+  const drawPanel = (ox, pw, title, key) => {
+    const ty = 58, ph = h - 118;
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.strokeRect(ox, ty, pw, ph);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 13px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(title, ox, 34);
+
+    const maxY = Math.max(15, ...sub.map((r) => Number(r[key]) || 0)) * 1.18;
+    const xFor = (hor) =>
+      horizons.length === 1 ? ox + pw / 2 : ox + ((hor - horizons[0]) / Math.max(1, horizons[horizons.length - 1] - horizons[0])) * pw;
+    const yFor = (v) => ty + (1 - v / maxY) * ph;
+
+    horizons.forEach((hor) => {
+      const px = xFor(hor);
+      ctx.fillStyle = "#334155";
+      ctx.font = "10px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(`+${hor}m`, px, ty + ph + 18);
+    });
+
+    models.forEach((mid, idx) => {
+      const color = palette[idx % palette.length];
+      const pts = horizons
+        .map((hor) => {
+          const row = sub.find((r) => r.model_id === mid && Number(r.horizon_minutes || 30) === hor);
+          const v = Number(row?.[key]);
+          return Number.isFinite(v) ? { x: xFor(hor), y: yFor(v) } : null;
+        })
+        .filter(Boolean);
+      if (!pts.length) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+      ctx.fillStyle = color;
+      pts.forEach((p) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    });
+  };
+
+  drawPanel(54, 370, `A. MAE vs Horizon (${primaryHist}m lookback, ${primaryCad}m dt)`, "mae");
+  drawPanel(478, w - 510, "B. Conformal Interval Width (mg/dL) vs Horizon", "mean_interval_width_mgdl");
 }
 
 function renderForecastingChart(tab) {
   activeForecastingChartTab = tab;
   const sandboxPanel = $("forecasting-sandbox-controls");
-  if (sandboxPanel) sandboxPanel.hidden = tab !== "sandbox";
+  if (sandboxPanel) sandboxPanel.hidden = tab !== "sandbox" && tab !== "mcu_fan";
+  const mcuControls = $("forecasting-mcu-controls");
+  if (mcuControls) mcuControls.hidden = tab !== "mcu_fan";
+  refreshActionAvailability();
 
   const canvas = $("forecasting-chart-canvas");
   if (!canvas || typeof canvas.getContext !== "function") return;
@@ -5040,15 +5644,19 @@ function renderForecastingChart(tab) {
 
   if (tab === "accuracy") {
     drawForecastingAccuracyCanvas(ctx, w, h, snap);
+  } else if (tab === "intervals") {
+    drawForecastingIntervalsCanvas(ctx, w, h, snap);
   } else if (tab === "robustness") {
     drawForecastingRobustnessCanvas(ctx, w, h, snap);
   } else if (tab === "sandbox") {
     drawForecastingSandboxCanvas(ctx, w, h, forecastingSandboxResult);
+  } else if (tab === "mcu_fan") {
+    drawForecastingMcuFanCanvas(ctx, w, h, forecastingMcuFanResult);
   } else if (tab === "edge") {
     drawForecastingEdgeCanvas(ctx, w, h, snap);
   }
 
-  if (isSyn || (!snap.study_loaded && tab === "sandbox")) {
+  if (tab !== "mcu_fan" && (isSyn || (!snap.study_loaded && tab === "sandbox"))) {
     drawSyntheticBanner(ctx, w - 275, 16);
   }
 }
@@ -5415,7 +6023,7 @@ function drawForecastingSandboxCanvas(ctx, w, h, result) {
       ctx.fillStyle = "#64748b";
       ctx.font = "10px ui-monospace, monospace";
       ctx.fillText(
-        `90% CI: [${formatNum(p.lower_90_mgdl, 1)}, ${formatNum(p.upper_90_mgdl, 1)}]`,
+        `90% PI: [${formatNum(p.lower_90_mgdl, 1)}, ${formatNum(p.upper_90_mgdl, 1)}]`,
         pad.left + pw + 28,
         legendY + 29
       );
@@ -5570,19 +6178,298 @@ $("forecasting-reveal-study-btn")?.addEventListener("click", () =>
   revealPath(forecastingSnapshot?.study_dir, "forecasting-status")
 );
 
+function drawForecastingMcuFanCanvas(ctx, w, h, result) {
+  $("forecasting-chart-explanation").innerHTML =
+    "<h3>Native <code>#![no_std]</code> Rust &lt;2 KB INT8 multi-horizon fan (+15/+30/+60/+90 min · <code>clinical_use=false</code>)</h3>" +
+    "<p>Executes compiled OhioT1DM-distilled INT8 weights (<code>1,964 B</code> Micro-C12 or <code>1,216 B</code> Nano-C8, zero heap) directly inside the Rust Tauri process with 16-byte Hovorka/Wilinska PK/PD state recurrence, calibrated Lag-Safe CQR 90% intervals, and <code>P(G &lt; 70 mg/dL)</code>.</p>";
+
+  if (!result || !Array.isArray(result.models) || !result.models.length) {
+    drawEmptyForecastingCanvas(ctx, w, h, "Computing native #![no_std] Rust INT8 multi-horizon fan...");
+    return;
+  }
+
+  const selKey = $("forecasting-mcu-model")?.value || "micro_c12_fault_kd";
+  const primary = result.models.find((m) => m.key === selKey) || result.models[0];
+  const stdRef = result.models.find((m) => m.key === "micro_c12_std");
+  const clean = result.clean_window_mgdl || [];
+  const pert = result.perturbed_window_mgdl || clean;
+  const offsets = result.sample_offsets_minutes || [-55, -50, -45, -40, -35, -30, -25, -20, -15, -10, -5, 0];
+  const horizons = result.horizons_minutes || [15, 30, 60, 90];
+
+  const allVals = [
+    ...clean,
+    ...pert,
+    ...(primary.pi90_lower_mgdl || []),
+    ...(primary.pi90_upper_mgdl || []),
+    ...(primary.clean_median_mgdl || []),
+    ...(stdRef ? stdRef.perturbed_median_mgdl || [] : [])
+  ].filter(Number.isFinite);
+
+  const minG = Math.min(50, Math.floor((Math.min(...allVals) - 14) / 10) * 10);
+  const maxG = Math.max(210, Math.ceil((Math.max(...allVals) + 16) / 10) * 10);
+
+  const pad = { left: 58, right: 288, top: 48, bottom: 48 };
+  const pw = w - pad.left - pad.right;
+  const ph = h - pad.top - pad.bottom;
+  const xScale = (minOff) => pad.left + ((minOff + 55) / (55 + 95)) * pw;
+  const yScale = (mgdl) => pad.top + (1 - (mgdl - minG) / Math.max(1, maxG - minG)) * ph;
+
+  // Safe target 70-180 mg/dL band + <70 hypo zone tint
+  const y180 = yScale(Math.min(maxG, 180));
+  const y70 = yScale(Math.max(minG, 70));
+  ctx.fillStyle = "rgba(15, 118, 110, 0.07)";
+  ctx.fillRect(pad.left, y180, pw, Math.max(0, y70 - y180));
+  if (minG < 70) {
+    ctx.fillStyle = "rgba(220, 38, 38, 0.06)";
+    ctx.fillRect(pad.left, y70, pw, Math.max(0, pad.top + ph - y70));
+  }
+
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeRect(pad.left, pad.top, pw, ph);
+
+  [70, 120, 180, 250].forEach((lvl) => {
+    if (lvl >= minG && lvl <= maxG) {
+      const y = yScale(lvl);
+      ctx.strokeStyle = lvl === 70 ? "#dc2626" : lvl === 180 ? "#d97706" : "#e2e8f0";
+      ctx.setLineDash(lvl === 120 ? [2, 4] : [5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#475569";
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(`${lvl}`, pad.left - 8, y + 4);
+    }
+  });
+
+  const xOrigin = xScale(0);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(xOrigin, pad.top);
+  ctx.lineTo(xOrigin, pad.top + ph);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const gOrigin = Number(pert[pert.length - 1]);
+  const fanT = [0, ...horizons];
+  const fanLo90 = [gOrigin, ...(primary.pi90_lower_mgdl || [])];
+  const fanHi90 = [gOrigin, ...(primary.pi90_upper_mgdl || [])];
+  const fanQ05 = [gOrigin, ...(primary.perturbed_quantiles_mgdl || []).map((q) => q[0])];
+  const fanQ50 = [gOrigin, ...(primary.perturbed_median_mgdl || [])];
+  const fanQ95 = [gOrigin, ...(primary.perturbed_quantiles_mgdl || []).map((q) => q[2])];
+
+  // 1. Outer 90% Lag-Safe CQR conformal fan
+  ctx.fillStyle = "rgba(15, 118, 110, 0.13)";
+  ctx.beginPath();
+  fanT.forEach((t, i) => {
+    const x = xScale(t), y = yScale(fanHi90[i]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  for (let i = fanT.length - 1; i >= 0; i--) {
+    ctx.lineTo(xScale(fanT[i]), yScale(fanLo90[i]));
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Inner non-crossing [Q05, Q95] quantile cone
+  ctx.fillStyle = "rgba(15, 118, 110, 0.22)";
+  ctx.beginPath();
+  fanT.forEach((t, i) => {
+    const x = xScale(t), y = yScale(fanQ95[i]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  for (let i = fanT.length - 1; i >= 0; i--) {
+    ctx.lineTo(xScale(fanT[i]), yScale(fanQ05[i]));
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Clean CGM history (-55m .. 0m)
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2.3;
+  ctx.beginPath();
+  clean.forEach((v, i) => {
+    const x = xScale(offsets[i]), y = yScale(v);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // 4. Perturbed CGM input & comparative curves when sensor fault is active
+  if (result.perturbation !== "clean") {
+    ctx.strokeStyle = "#dc2626";
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([6, 3]);
+    ctx.beginPath();
+    pert.forEach((v, i) => {
+      const x = xScale(offsets[i]), y = yScale(v);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Clean-input reference forecast (slate dotted)
+    const cleanMed = [Number(clean[clean.length - 1]), ...(primary.clean_median_mgdl || [])];
+    ctx.strokeStyle = "#475569";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    fanT.forEach((t, i) => {
+      const x = xScale(t), y = yScale(cleanMed[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Standard non-fault-hardened INT8 comparison curve (amber dashed)
+    if (stdRef && primary.key !== "micro_c12_std") {
+      const stdMed = [gOrigin, ...(stdRef.perturbed_median_mgdl || [])];
+      ctx.strokeStyle = "#d97706";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      fanT.forEach((t, i) => {
+        const x = xScale(t), y = yScale(stdMed[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // 5. Primary INT8 Q50 multi-horizon trajectory
+  ctx.strokeStyle = "#0f766e";
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  fanT.forEach((t, i) => {
+    const x = xScale(t), y = yScale(fanQ50[i]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  horizons.forEach((hor, idx) => {
+    const x = xScale(hor);
+    const y = yScale(primary.perturbed_median_mgdl[idx]);
+    ctx.fillStyle = "#0f766e";
+    ctx.beginPath();
+    ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#334155";
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`+${hor}m`, x, pad.top + ph + 20);
+  });
+  ctx.fillText("-55m", xScale(-55) + 14, pad.top + ph + 20);
+  ctx.fillText("0m", xOrigin, pad.top + ph + 20);
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 12.5px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`${primary.label} · ${result.perturbation_label}`, pad.left, 28);
+
+  // Right-side HUD: ROM, latency, PK/PD state & per-horizon Q50 [PI90] + P(G<70) bars
+  const rx = pad.left + pw + 16;
+  const pk = result.pkpd_origin_state || {};
+  const pg = result.physics_gate || {};
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 11.5px system-ui, sans-serif";
+  ctx.fillText("Rust #![no_std] INT8 Telemetry", rx, pad.top + 8);
+  ctx.fillStyle = "#475569";
+  ctx.font = "10.5px ui-monospace, monospace";
+  ctx.fillText(`ROM: ${primary.rom_bytes} B · PK/PD RAM: ${primary.pkpd_sram_bytes} B`, rx, pad.top + 24);
+  ctx.fillText(`Latency: ${formatNum(primary.latency_us, 1)} µs (12 outputs/pass)`, rx, pad.top + 38);
+  ctx.fillText(`IOB: ${formatNum(pk.iob_units, 2)} U · COB: ${formatNum(pk.cob_grams, 1)} g`, rx, pad.top + 52);
+  ctx.fillStyle = Number(pg.gate || 0) > 0.05 ? "#7c3aed" : "#0f766e";
+  ctx.fillText(
+    `Gate g_phys: ${formatNum((Number(pg.gate || 0)) * 100, 0)}% (${pg.fault_branch_executed ? "fault active" : "lazy bypass"})`,
+    rx,
+    pad.top + 66
+  );
+
+  horizons.forEach((hor, idx) => {
+    const by = pad.top + 88 + idx * 54;
+    const med = Number(primary.perturbed_median_mgdl[idx]);
+    const lo = Number(primary.pi90_lower_mgdl[idx]);
+    const hi = Number(primary.pi90_upper_mgdl[idx]);
+    const hp = Math.max(0, Math.min(1, Number(primary.hypo_prob[idx])));
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 11px ui-monospace, monospace";
+    ctx.fillText(`+${hor}m: ${med.toFixed(1)} mg/dL [${lo.toFixed(0)}, ${hi.toFixed(0)}]`, rx, by);
+
+    const barW = 190;
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(rx, by + 7, barW, 8);
+    ctx.fillStyle = hp >= 0.35 ? "#dc2626" : hp >= 0.15 ? "#d97706" : "#0f766e";
+    ctx.fillRect(rx, by + 7, barW * hp, 8);
+
+    ctx.fillStyle = "#475569";
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(`P(G < 70): ${(hp * 100).toFixed(1)}%`, rx, by + 27);
+  });
+
+  if (result.perturbation !== "clean" && stdRef && primary.key !== "micro_c12_std") {
+    ctx.fillStyle = "#b45309";
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.fillText(`Amber dashed: Standard INT8 (+30m=${formatNum(stdRef.perturbed_median_mgdl[1], 1)})`, rx, pad.top + ph - 4);
+  }
+}
+
 $("forecasting-window-preset")?.addEventListener("change", () => {
   const preset = $("forecasting-window-preset").value;
   if (FORECASTING_WINDOW_PRESETS[preset]) {
     $("forecasting-window-values").value = FORECASTING_WINDOW_PRESETS[preset];
-    void evaluateForecastingSandboxWindow();
+    if (preset === "rising_postmeal") {
+      $("forecasting-mcu-bolus-u").value = "0.0";
+      $("forecasting-mcu-carbs-g").value = "35";
+    } else if (preset === "falling_hypo_approach") {
+      $("forecasting-mcu-bolus-u").value = "2.5";
+      $("forecasting-mcu-carbs-g").value = "0";
+    } else if (preset === "stable_euglycemia") {
+      $("forecasting-mcu-bolus-u").value = "0.0";
+      $("forecasting-mcu-carbs-g").value = "0";
+    }
+    if (activeForecastingChartTab === "mcu_fan") {
+      void evaluateForecastingMcuFan();
+    } else {
+      void evaluateForecastingSandboxWindow();
+    }
   }
 });
 $("forecasting-window-perturbation")?.addEventListener("change", () => {
-  void evaluateForecastingSandboxWindow();
+  if (activeForecastingChartTab === "mcu_fan") {
+    void evaluateForecastingMcuFan();
+  } else {
+    void evaluateForecastingSandboxWindow();
+  }
 });
 $("forecasting-predict-window-btn")?.addEventListener("click", () => {
-  void evaluateForecastingSandboxWindow();
+  if (activeForecastingChartTab === "mcu_fan") {
+    void evaluateForecastingMcuFan();
+  } else {
+    void evaluateForecastingSandboxWindow();
+  }
 });
+$("forecasting-mcu-model")?.addEventListener("change", () => {
+  if (forecastingMcuFanResult) {
+    renderForecastingChart("mcu_fan");
+  } else {
+    void evaluateForecastingMcuFan();
+  }
+});
+for (const id of [
+  "forecasting-mcu-basal",
+  "forecasting-mcu-bolus-u",
+  "forecasting-mcu-bolus-ago",
+  "forecasting-mcu-carbs-g",
+  "forecasting-mcu-meal-ago"
+]) {
+  $(id)?.addEventListener("change", () => {
+    if (activeForecastingChartTab === "mcu_fan") {
+      void evaluateForecastingMcuFan();
+    }
+  });
+}
 
 $("forecasting-edge-bench-btn")?.addEventListener("click", runForecastingEdgeBenchmarkAction);
 $("forecasting-edge-copy-cmd-btn")?.addEventListener("click", async () => {
@@ -5602,6 +6489,8 @@ document.querySelectorAll("[data-fc-chart]").forEach((btn) => {
     renderForecastingChart(btn.dataset.fcChart);
     if (btn.dataset.fcChart === "sandbox" && !forecastingSandboxResult && engineCompatible) {
       void evaluateForecastingSandboxWindow({ silentStatus: true });
+    } else if (btn.dataset.fcChart === "mcu_fan" && !forecastingMcuFanResult) {
+      void evaluateForecastingMcuFan({ silentStatus: true });
     }
   });
 });
@@ -5668,6 +6557,7 @@ const COMMAND_PALETTE_ITEMS = [
   { title: "Go to Reproducibility Package", subtitle: "FAIR RO-Crate metadata, checksums, and audit export", badge: "Ctrl+4", run: () => setActiveView("reproducibility") },
   { title: "Go to Neural Forecasting & Jetson Edge", subtitle: "Persistence, Ridge, PyTorch GRU/TCN, CGM faults & ONNX latency", badge: "Ctrl+5", run: () => setActiveView("forecasting") },
   { title: "Go to Local AI Review", subtitle: "Summarize deterministic SDK outputs with local Ollama", badge: "Ctrl+6", run: () => setActiveView("ai") },
+  { title: "Action: Explain & Visualize Loaded Results with MedGemma 2", subtitle: "5-band TIR, GRI gauge, trajectory pins, and grounded Dutch/English briefing", badge: "MedGemma", run: () => { setActiveView("results"); void explainResultsWithMedgemma(); } },
   { title: "Go to Foundation AI & Visualizer", subtitle: "GlucoFM v2 reproduction & Clarke Error Grid", badge: "Ctrl+7", run: () => setActiveView("foundation") },
   { title: "Go to Cross-Scale Research Tools", subtitle: "AlphaFold 3D, SBML/libRoadRunner, COPASI, CellML, FMI, BindingDB", badge: "Ctrl+8", run: () => setActiveView("research") },
   { title: "Go to Scientific Portfolio", subtitle: "Traceable local evidence dossier & manifest", badge: "Ctrl+9", run: () => setActiveView("eucys") },

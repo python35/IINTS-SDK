@@ -197,6 +197,7 @@ fn python_bridge_timeout(args: &[String]) -> Duration {
         | "cellml-validate"
         | "mdmp-certify"
         | "academic-bundle"
+        | "medgemma-explain"
         | "forecasting-edge-benchmark" => 300,
         "forecasting-run-baselines" => 600,
         "genomics-sim" | "tissue-stress" | "mechanistic-run" | "copasi-run" | "fmi-run" => 900,
@@ -1194,6 +1195,50 @@ async fn ask_local_ai(
 }
 
 #[tauri::command]
+async fn explain_results_medgemma(
+    csv: String,
+    model: Option<String>,
+    host: Option<String>,
+    language: Option<String>,
+    digest_only: Option<bool>,
+    question: Option<String>,
+) -> Result<Value, String> {
+    if csv.trim().is_empty() {
+        return Err("csv path is required".to_string());
+    }
+    let lang = match language.as_deref().map(str::trim) {
+        Some(val) if val.eq_ignore_ascii_case("en") => "en",
+        _ => "nl",
+    };
+    let mut args = vec![
+        "medgemma-explain".to_string(),
+        "--csv".to_string(),
+        csv,
+        "--language".to_string(),
+        lang.to_string(),
+    ];
+    if let Some(model_value) = model.filter(|v| !v.trim().is_empty()) {
+        args.push("--model".to_string());
+        args.push(model_value);
+    }
+    if let Some(host_value) = host.filter(|v| !v.trim().is_empty()) {
+        args.push("--host".to_string());
+        args.push(host_value);
+    }
+    if digest_only.unwrap_or(false) {
+        args.push("--digest-only".to_string());
+    }
+    if let Some(q_value) = question.filter(|v| !v.trim().is_empty()) {
+        if q_value.len() > 1000 {
+            return Err("question exceeds 1000 characters".to_string());
+        }
+        args.push("--question".to_string());
+        args.push(q_value);
+    }
+    run_python_bridge_async(args).await
+}
+
+#[tauri::command]
 async fn run_foundation_arena(
     output_dir: String,
     result_files: Vec<String>,
@@ -1620,7 +1665,7 @@ async fn predict_forecasting_window(
         .to_ascii_lowercase();
     if !matches!(
         pert.as_str(),
-        "clean" | "dropout_locf" | "sensor_noise" | "sensor_delay"
+        "clean" | "dropout_locf" | "sensor_noise" | "sensor_delay" | "compression_pisa"
     ) {
         return Err("Unsupported perturbation family.".to_string());
     }
@@ -1649,6 +1694,346 @@ async fn predict_forecasting_window(
         args.push(dir);
     }
     run_python_bridge_async(args).await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McuInt8FanRequest {
+    values: Vec<f64>,
+    perturbation: Option<String>,
+    severity: Option<f64>,
+    basal_u_hr: Option<f64>,
+    bolus_u: Option<f64>,
+    bolus_minutes_ago: Option<i64>,
+    meal_carbs_g: Option<f64>,
+    meal_minutes_ago: Option<i64>,
+    minute_of_day: Option<i64>,
+}
+
+fn deterministic_ar1_sensor_noise(sd_mgdl: f32) -> [f32; 12] {
+    // Deterministic SplitMix64 + Box-Muller AR(1) (phi=0.70) matching SDK robustness suite
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15 ^ (sd_mgdl.to_bits() as u64);
+    let mut next_u01 = || -> f64 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((z >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)
+    };
+    let mut normals = [0.0_f32; 12];
+    for idx in (0..12).step_by(2) {
+        let u1 = next_u01().clamp(1e-12, 1.0 - 1e-12);
+        let u2 = next_u01();
+        let r = (-2.0 * u1.ln()).sqrt();
+        let theta = std::f64::consts::TAU * u2;
+        normals[idx] = (r * theta.cos()) as f32;
+        normals[idx + 1] = (r * theta.sin()) as f32;
+    }
+    let phi = 0.70_f32;
+    let innov_sd = sd_mgdl * (1.0 - phi * phi).sqrt();
+    let mut out = [0.0_f32; 12];
+    out[0] = sd_mgdl * normals[0];
+    for t in 1..12 {
+        out[t] = phi * out[t - 1] + innov_sd * normals[t];
+    }
+    out
+}
+
+fn apply_mcu_cgm_perturbation(
+    clean: &[f32; 12],
+    pert: &str,
+    sev: f32,
+) -> ([f32; 12], &'static str, String) {
+    if pert == "clean" || sev <= 0.0 {
+        return (*clean, "complete", "Clean sensor (0 fault)".to_string());
+    }
+    let mut out = *clean;
+    match pert {
+        "dropout_locf" => {
+            let drop_steps = ((sev / 5.0).round() as usize).clamp(1, 11);
+            let anchor = 11 - drop_steps;
+            let hold = out[anchor];
+            for slot in out.iter_mut().skip(anchor + 1) {
+                *slot = hold;
+            }
+            (
+                out,
+                "locf_imputed",
+                format!("{} min signal dropout + causal LOCF", drop_steps * 5),
+            )
+        }
+        "sensor_noise" => {
+            let noise = deterministic_ar1_sensor_noise(sev);
+            for t in 0..12 {
+                out[t] = (out[t] + noise[t]).clamp(20.0, 600.0);
+            }
+            (
+                out,
+                "degraded",
+                format!("AR(1) sensor noise (SD {:.0} mg/dL)", sev),
+            )
+        }
+        "sensor_delay" => {
+            let shift = ((sev / 5.0).round() as usize).clamp(1, 11);
+            out[..shift].fill(clean[0]);
+            out[shift..12].copy_from_slice(&clean[..(12 - shift)]);
+            (
+                out,
+                "degraded",
+                format!("{} min delayed interstitial/BLE lag", shift * 5),
+            )
+        }
+        "compression_pisa" => {
+            let env = [0.28_f32, 0.68_f32, 0.94_f32, 1.00_f32];
+            for (k, factor) in env.iter().enumerate() {
+                let idx = 8 + k;
+                out[idx] = (out[idx] - sev * factor).clamp(20.0, 600.0);
+            }
+            (
+                out,
+                "degraded",
+                format!("-{:.0} mg/dL nocturnal PISA sensor compression", sev),
+            )
+        }
+        _ => (*clean, "complete", "Clean sensor (0 fault)".to_string()),
+    }
+}
+
+fn evaluate_mcu_int8_fan_sync(request: McuInt8FanRequest) -> Result<Value, String> {
+    use iints_mcu_glucose_int8::{
+        micro_c12_fault_kd, micro_c12_std, nano_c8_fault_kd, physics_gate_hybrid,
+    };
+
+    if request.values.len() != 12 {
+        return Err(
+            "Exactly 12 five-minute CGM samples (55.0 min elapsed span) are required.".to_string(),
+        );
+    }
+    let mut clean_g = [0.0_f32; 12];
+    for (idx, val) in request.values.iter().enumerate() {
+        if !val.is_finite() || !(*val >= 20.0 && *val <= 600.0) {
+            return Err(format!(
+                "Sample #{} is outside physiological CGM bounds [20, 600] mg/dL.",
+                idx + 1
+            ));
+        }
+        clean_g[idx] = *val as f32;
+    }
+
+    let pert = request
+        .perturbation
+        .unwrap_or_else(|| "clean".to_string())
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        pert.as_str(),
+        "clean" | "dropout_locf" | "sensor_noise" | "sensor_delay" | "compression_pisa"
+    ) {
+        return Err("Unsupported perturbation family.".to_string());
+    }
+    let sev = request.severity.unwrap_or(0.0);
+    if !sev.is_finite() || !(0.0..=180.0).contains(&sev) {
+        return Err("Perturbation severity must be finite and between 0 and 180.".to_string());
+    }
+
+    let basal_u_hr = request.basal_u_hr.unwrap_or(0.85);
+    let bolus_u = request.bolus_u.unwrap_or(0.0);
+    let meal_carbs_g = request.meal_carbs_g.unwrap_or(0.0);
+    if !basal_u_hr.is_finite() || !(0.0..=15.0).contains(&basal_u_hr) {
+        return Err("Basal rate must lie in [0, 15] U/hr.".to_string());
+    }
+    if !bolus_u.is_finite() || !(0.0..=30.0).contains(&bolus_u) {
+        return Err("Bolus insulin must lie in [0, 30] U.".to_string());
+    }
+    if !meal_carbs_g.is_finite() || !(0.0..=250.0).contains(&meal_carbs_g) {
+        return Err("Meal carbohydrates must lie in [0, 250] g.".to_string());
+    }
+    let bolus_ago = request.bolus_minutes_ago.unwrap_or(20).clamp(0, 355);
+    let meal_ago = request.meal_minutes_ago.unwrap_or(30).clamp(0, 355);
+    let origin_mod = request.minute_of_day.unwrap_or(480).rem_euclid(1440);
+
+    // Step 16-byte causal Hovorka/Wilinska PK/PD state over 6-hour past grid (72 x 5-min ticks: -355m..0m)
+    let bolus_tick = (71 - ((bolus_ago + 2) / 5)).clamp(0, 71) as usize;
+    let meal_tick = (71 - ((meal_ago + 2) / 5)).clamp(0, 71) as usize;
+    let mut pkpd_state = micro_c12_fault_kd::PkpdState::default();
+    let mut exo_window = [[0.0_f32; 6]; 12];
+    for tick in 0..72usize {
+        let mins_before_origin = ((71 - tick) * 5) as i64;
+        let mod_tick = (origin_mod - mins_before_origin).rem_euclid(1440) as u16;
+        let b_imp = if bolus_u > 0.0 && tick == bolus_tick {
+            bolus_u as f32
+        } else {
+            0.0
+        };
+        let c_imp = if meal_carbs_g > 0.0 && tick == meal_tick {
+            meal_carbs_g as f32
+        } else {
+            0.0
+        };
+        let exo6 = micro_c12_fault_kd::pkpd_step(
+            &mut pkpd_state,
+            basal_u_hr as f32,
+            b_imp,
+            c_imp,
+            mod_tick,
+        );
+        if tick >= 60 {
+            exo_window[tick - 60] = exo6;
+        }
+    }
+
+    let (pert_g, input_quality, pert_label) =
+        apply_mcu_cgm_perturbation(&clean_g, &pert, sev as f32);
+
+    let mut clean_raw = [[0.0_f32; 7]; 12];
+    let mut pert_raw = [[0.0_f32; 7]; 12];
+    for t in 0..12 {
+        clean_raw[t][0] = clean_g[t];
+        pert_raw[t][0] = pert_g[t];
+        for e in 0..6 {
+            clean_raw[t][1 + e] = exo_window[t][e];
+            pert_raw[t][1 + e] = exo_window[t][e];
+        }
+    }
+
+    macro_rules! eval_tier {
+        ($mod_ident:ident, $key:expr, $label:expr, $fault_hardened:expr) => {{
+            debug_assert!(!$mod_ident::CLINICAL_USE && !$mod_ident::MEDICAL_DEVICE);
+            let fc_clean = $mod_ident::predict_physical_window(&clean_raw);
+            let t0 = Instant::now();
+            let mut fc_pert = $mod_ident::predict_physical_window(&pert_raw);
+            for _ in 1..32 {
+                fc_pert = std::hint::black_box($mod_ident::predict_physical_window(
+                    std::hint::black_box(&pert_raw),
+                ));
+            }
+            let latency_us = (t0.elapsed().as_secs_f64() * 1.0e6) / 32.0;
+            let mut delta_med = [0.0_f32; 4];
+            for h in 0..4 {
+                delta_med[h] = fc_pert.median_mgdl[h] - fc_clean.median_mgdl[h];
+            }
+            json!({
+                "key": $key,
+                "model_id": $mod_ident::MODEL_ID,
+                "label": $label,
+                "fault_hardened": $fault_hardened,
+                "n_parameters": $mod_ident::N_PARAMETERS,
+                "rom_bytes": $mod_ident::TOTAL_INT8_ROM_BYTES,
+                "pkpd_sram_bytes": std::mem::size_of::<$mod_ident::PkpdState>(),
+                "latency_us": latency_us,
+                "clean_quantiles_mgdl": fc_clean.quantiles_mgdl,
+                "perturbed_quantiles_mgdl": fc_pert.quantiles_mgdl,
+                "clean_median_mgdl": fc_clean.median_mgdl,
+                "perturbed_median_mgdl": fc_pert.median_mgdl,
+                "delta_median_mgdl": delta_med,
+                "pi90_lower_mgdl": fc_pert.pi90_lower_mgdl,
+                "pi90_upper_mgdl": fc_pert.pi90_upper_mgdl,
+                "clean_hypo_prob": fc_clean.hypo_prob,
+                "hypo_prob": fc_pert.hypo_prob,
+            })
+        }};
+    }
+
+    let m_micro_fkd = eval_tier!(
+        micro_c12_fault_kd,
+        "micro_c12_fault_kd",
+        "Micro-C12 Fault-Hardened INT8 (1,964 B)",
+        true
+    );
+    let m_nano_fkd = eval_tier!(
+        nano_c8_fault_kd,
+        "nano_c8_fault_kd",
+        "Nano-C8 Fault-Hardened INT8 (1,216 B)",
+        true
+    );
+    let m_micro_std = eval_tier!(
+        micro_c12_std,
+        "micro_c12_std",
+        "Micro-C12 Standard INT8 (1,964 B)",
+        false
+    );
+
+    const _: () =
+        assert!(!physics_gate_hybrid::CLINICAL_USE && !physics_gate_hybrid::MEDICAL_DEVICE);
+    let (fc_hyb_clean, _) = physics_gate_hybrid::predict_physical_window(&clean_raw);
+    let t0_hyb = Instant::now();
+    let (mut fc_hyb_pert, mut hyb_diag) = physics_gate_hybrid::predict_physical_window(&pert_raw);
+    for _ in 1..32 {
+        let res_h = std::hint::black_box(physics_gate_hybrid::predict_physical_window(
+            std::hint::black_box(&pert_raw),
+        ));
+        fc_hyb_pert = res_h.0;
+        hyb_diag = res_h.1;
+    }
+    let hyb_lat_us = (t0_hyb.elapsed().as_secs_f64() * 1.0e6) / 32.0;
+    let mut hyb_delta_med = [0.0_f32; 4];
+    for h in 0..4 {
+        hyb_delta_med[h] = fc_hyb_pert.median_mgdl[h] - fc_hyb_clean.median_mgdl[h];
+    }
+    let m_physics_gated = json!({
+        "key": "physics_gated_hybrid",
+        "model_id": physics_gate_hybrid::MODEL_ID,
+        "label": "Physics-Gated Lazy Hybrid INT8 (3,196 B · 0 clean trade-off)",
+        "fault_hardened": true,
+        "n_parameters": physics_gate_hybrid::N_PARAMETERS,
+        "rom_bytes": physics_gate_hybrid::TOTAL_INT8_ROM_BYTES,
+        "pkpd_sram_bytes": std::mem::size_of::<micro_c12_std::PkpdState>(),
+        "latency_us": hyb_lat_us,
+        "gate_activation": hyb_diag.gate,
+        "fault_branch_executed": hyb_diag.fault_branch_executed,
+        "clean_quantiles_mgdl": fc_hyb_clean.quantiles_mgdl,
+        "perturbed_quantiles_mgdl": fc_hyb_pert.quantiles_mgdl,
+        "clean_median_mgdl": fc_hyb_clean.median_mgdl,
+        "perturbed_median_mgdl": fc_hyb_pert.median_mgdl,
+        "delta_median_mgdl": hyb_delta_med,
+        "pi90_lower_mgdl": fc_hyb_pert.pi90_lower_mgdl,
+        "pi90_upper_mgdl": fc_hyb_pert.pi90_upper_mgdl,
+        "clean_hypo_prob": fc_hyb_clean.hypo_prob,
+        "hypo_prob": fc_hyb_pert.hypo_prob,
+    });
+
+    let exo_origin = exo_window[11];
+    Ok(json!({
+        "clinical_use": false,
+        "medical_device": false,
+        "is_synthetic": false,
+        "trained_cohort": "ohiot1dm_n12",
+        "engine": "rust_nostd_int8_native",
+        "sample_offsets_minutes": [-55, -50, -45, -40, -35, -30, -25, -20, -15, -10, -5, 0],
+        "horizons_minutes": micro_c12_fault_kd::HORIZONS_MINUTES,
+        "perturbation": pert,
+        "severity": sev,
+        "input_quality": input_quality,
+        "perturbation_label": pert_label,
+        "clean_window_mgdl": clean_g,
+        "perturbed_window_mgdl": pert_g,
+        "physics_gate": {
+            "gate": hyb_diag.gate,
+            "s_flat": hyb_diag.s_flat,
+            "s_rough": hyb_diag.s_rough,
+            "s_pisa": hyb_diag.s_pisa,
+            "fault_branch_executed": hyb_diag.fault_branch_executed,
+        },
+        "pkpd_origin_state": {
+            "iob_units": exo_origin[0],
+            "insulin_activity": exo_origin[1],
+            "cob_grams": exo_origin[2],
+            "carb_ra": exo_origin[3],
+            "minute_of_day": origin_mod,
+            "basal_u_hr": basal_u_hr,
+            "bolus_u": bolus_u,
+            "bolus_minutes_ago": bolus_ago,
+            "meal_carbs_g": meal_carbs_g,
+            "meal_minutes_ago": meal_ago,
+        },
+        "models": [m_physics_gated, m_micro_fkd, m_nano_fkd, m_micro_std],
+    }))
+}
+
+#[tauri::command]
+fn predict_mcu_int8_fan(request: McuInt8FanRequest) -> Result<Value, String> {
+    evaluate_mcu_int8_fan_sync(request)
 }
 
 #[tauri::command]
@@ -2261,6 +2646,7 @@ fn main() {
             list_local_ai_models,
             start_local_ai,
             ask_local_ai,
+            explain_results_medgemma,
             open_path,
             reveal_path,
             open_external_url,
@@ -2278,7 +2664,8 @@ fn main() {
             run_forecasting_baselines,
             run_forecasting_study,
             benchmark_forecasting_edge,
-            predict_forecasting_window
+            predict_forecasting_window,
+            predict_mcu_int8_fan
         ])
         .run(tauri::generate_context!())
         .expect("error while running IINTS-AF Tauri desktop");
@@ -2422,5 +2809,61 @@ mod tests {
             "iints_virtual"
         );
         assert!(validate_forecasting_dataset_kind("unknown_source").is_err());
+    }
+
+    #[test]
+    fn native_mcu_int8_fan_enforces_safety_noncrossing_and_pisa_fault_damping() {
+        let euglycemic = vec![
+            122.0, 123.0, 124.0, 123.0, 122.0, 121.0, 122.0, 123.0, 122.0, 121.0, 122.0, 121.0,
+        ];
+        let payload = predict_mcu_int8_fan(McuInt8FanRequest {
+            values: euglycemic.clone(),
+            perturbation: Some("compression_pisa".to_string()),
+            severity: Some(40.0),
+            basal_u_hr: Some(0.85),
+            bolus_u: Some(0.0),
+            bolus_minutes_ago: Some(25),
+            meal_carbs_g: Some(20.0),
+            meal_minutes_ago: Some(35),
+            minute_of_day: Some(180),
+        })
+        .expect("native MCU INT8 fan should succeed");
+
+        assert_eq!(payload["clinical_use"], false);
+        assert_eq!(payload["medical_device"], false);
+        assert_eq!(payload["engine"], "rust_nostd_int8_native");
+        assert!(payload["pkpd_origin_state"]["cob_grams"].as_f64().unwrap() > 5.0);
+
+        let models = payload["models"].as_array().expect("models array");
+        assert_eq!(models.len(), 4);
+        let phys_hyb = &models[0];
+        let micro_fkd = &models[1];
+        let nano_fkd = &models[2];
+        let micro_std = &models[3];
+        assert_eq!(phys_hyb["rom_bytes"], 3196);
+        assert_eq!(micro_fkd["rom_bytes"], 1964);
+        assert_eq!(nano_fkd["rom_bytes"], 1216);
+        assert!(payload["physics_gate"]["gate"].as_f64().unwrap() > 0.85);
+        assert_eq!(payload["physics_gate"]["fault_branch_executed"], true);
+
+        for m in models {
+            let qs = m["perturbed_quantiles_mgdl"].as_array().unwrap();
+            assert_eq!(qs.len(), 4);
+            for q_row in qs {
+                let q05 = q_row[0].as_f64().unwrap();
+                let q50 = q_row[1].as_f64().unwrap();
+                let q95 = q_row[2].as_f64().unwrap();
+                assert!(q05 < q50 && q50 < q95);
+            }
+        }
+
+        // Under a -40 mg/dL PISA compression artifact without insulin surge, the fault-hardened
+        // Micro-C12 INT8 model must damp phantom downward shift far better than Standard INT8!
+        let shift_fkd_30 = micro_fkd["delta_median_mgdl"][1].as_f64().unwrap().abs();
+        let shift_std_30 = micro_std["delta_median_mgdl"][1].as_f64().unwrap().abs();
+        assert!(
+            shift_fkd_30 + 8.0 < shift_std_30,
+            "Expected Fault-Hardened INT8 shift ({shift_fkd_30:.2}) << Standard INT8 shift ({shift_std_30:.2})"
+        );
     }
 }

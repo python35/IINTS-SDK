@@ -16,6 +16,9 @@ from iints.governance import RESEARCH_ONLY_NOTICE, guard_ai_output
 from iints_desktop.results import build_ai_result_context, load_results_preview
 
 RECOMMENDED_OLLAMA_MODELS = (
+    "medgemma2:latest",
+    "medgemma2:4b",
+    "medgemma2:26b",
     DEFAULT_MINISTRAL_MODEL,
     "mistral-small:latest",
     "llama3.1:8b",
@@ -90,6 +93,7 @@ def _common_ollama_candidates() -> list[Path]:
             ]
         )
     elif system == "windows":
+        candidates.append(Path("D:/AI/Ollama/ollama.exe"))
         local_app = os.getenv("LOCALAPPDATA")
         program_files = os.getenv("ProgramFiles")
         if local_app:
@@ -132,6 +136,9 @@ def _startup_flags() -> int:
 def _ollama_environment(base_url: str) -> dict[str, str]:
     env = os.environ.copy()
     env["OLLAMA_HOST"] = base_url
+    d_models = Path("D:/AI/Ollama-models")
+    if platform.system().lower() == "windows" and "OLLAMA_MODELS" not in env and d_models.is_dir():
+        env["OLLAMA_MODELS"] = str(d_models)
     return env
 
 

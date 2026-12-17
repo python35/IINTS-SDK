@@ -387,12 +387,13 @@ class MiniGlucoseTCNPredictor(WindowForecaster):
                 raise ValueError(f"teacher_quantiles_train must have shape {(len(arr), len(self.horizons_minutes), 3)}, got {tq.shape}")
             teacher_d_tr = (tq - last_tr[:, None, None]) / self.delta_scales[None, :, None]
 
+        z_va: Optional[np.ndarray] = None
+        last_va: Optional[np.ndarray] = None
+        y_va: Optional[np.ndarray] = None
         has_val = X_val is not None and y_val is not None and len(X_val) > 0
         if has_val and X_val is not None and y_val is not None:
             z_va, last_va = self._prepare_3d(np.asarray(X_val, dtype=np.float64))
             y_va = self._coerce_targets_2d(y_val, len(X_val))
-        else:
-            z_va = last_va = y_va = None
 
         self.is_int8_quantized = False
         self.int8_max_weight_err = 0.0
@@ -506,12 +507,13 @@ class MiniGlucoseTCNPredictor(WindowForecaster):
         kappa = float(self.pinball_smoothing)
         lam_kd = float(self.distill_weight) if td_t is not None else 0.0
 
+        x_v_t: Optional[Any] = None
+        last_v_t: Optional[Any] = None
+        y_v_t: Optional[Any] = None
         if z_va is not None and last_va is not None and y_va is not None:
             x_v_t = torch.tensor(z_va, dtype=torch.float32, device=dev)
             last_v_t = torch.tensor(last_va, dtype=torch.float32, device=dev).view(-1, 1, 1)
             y_v_t = torch.tensor(y_va, dtype=torch.float32, device=dev)
-        else:
-            x_v_t = last_v_t = y_v_t = None
 
         n = len(z_tr)
         best_val = math.inf
@@ -934,8 +936,8 @@ class MiniGlucoseTCNPredictor(WindowForecaster):
         p_idx = self.primary_horizon_index
         c_in = int(w["stem_w"].shape[1]) if dw_sep else int(w["b1_c1_w"].shape[1])
         se_mid = int(w["se1_b1"].shape[0])
-        mean_f = float(self.scaler.mean_)
-        std_f = float(self.scaler.std_)
+        mean_f = float(self.scaler.mean_mgdl)
+        std_f = float(self.scaler.std_mgdl)
         s_scale = float(self.step_scale)
         d_scales_list = [float(v) for v in self.delta_scales.tolist()]
         d_primary = float(self.delta_scale)
@@ -1028,7 +1030,8 @@ class MiniGlucoseTCNPredictor(WindowForecaster):
                 d_lo = d_med - F.softplus(raw[:, :, 0]) - 1e-3
                 d_hi = d_med + F.softplus(raw[:, :, 2]) + 1e-3
                 qd = torch.stack([d_lo, d_med, d_hi], dim=2)
-                q_mgdl = torch.clamp(g[:, -1:, :] + qd * self.dscales, 20.0, 600.0)
+                dscales_buf: Any = self.dscales
+                q_mgdl = torch.clamp(g[:, -1:, :] + qd * dscales_buf, 20.0, 600.0)
                 return q_mgdl.reshape(-1, 3 * n_h)
 
         mod = _ExportableMiniTCN()

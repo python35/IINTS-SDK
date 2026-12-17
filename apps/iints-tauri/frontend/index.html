@@ -452,6 +452,52 @@
         <svg id="glucose-chart" viewBox="0 0 700 260" role="img" aria-label="Glucose chart">
           <text x="24" y="40">Load a results CSV to display the glucose trajectory.</text>
         </svg>
+        <div id="medgemma-results-studio" class="medgemma-studio" aria-live="polite">
+          <div class="medgemma-studio-header">
+            <div>
+              <span class="eyebrow">Consensus Visuals &amp; Local Medical AI</span>
+              <h3>5-Band TIR, GRI Risk &amp; MedGemma 2 Briefing</h3>
+              <p class="muted">Deterministic whole-file visual metrics paired with numerically grounded MedGemma 2 verbalization (research only, non-dosing).</p>
+            </div>
+            <div class="medgemma-toolbar">
+              <label class="medgemma-lang-label" for="medgemma-lang">
+                <span>Taal / Lang</span>
+                <select id="medgemma-lang">
+                  <option value="nl" selected>Nederlands</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <button id="medgemma-explain-btn" class="primary" type="button" disabled>Verklaar met MedGemma 2</button>
+            </div>
+          </div>
+          <div class="medgemma-question-row">
+            <input id="medgemma-focus" placeholder="Optionele focusvraag voor MedGemma 2 (bijv. Verklaar de late postprandiale stijging en veiligheidsbewaking)" spellcheck="true" />
+          </div>
+          <div class="medgemma-visual-grid">
+            <div class="medgemma-visual-card">
+              <div class="medgemma-card-title">
+                <strong>Consensus 5-Band Time-in-Range</strong>
+                <span id="medgemma-tir-caption">Battelino et al. (2019)</span>
+              </div>
+              <svg id="medgemma-tir-svg" viewBox="0 0 460 116" role="img" aria-label="Five-band glycemic distribution">
+                <text x="12" y="62" fill="#586b77" font-size="12">Laad een CSV om de 5-bands verdeling te tonen.</text>
+              </svg>
+            </div>
+            <div class="medgemma-visual-card">
+              <div class="medgemma-card-title">
+                <strong>Glycemia Risk Index (GRI) &amp; Variabiliteit</strong>
+                <span id="medgemma-gri-zone-pill" class="medgemma-badge">Nog niet geladen</span>
+              </div>
+              <svg id="medgemma-gri-svg" viewBox="0 0 360 116" role="img" aria-label="Glycemia Risk Index and Kovatchev risk gauge">
+                <text x="12" y="62" fill="#586b77" font-size="12">Laad een CSV om GRI, LBGI en HBGI te tonen.</text>
+              </svg>
+            </div>
+          </div>
+          <div id="medgemma-keyframes" class="medgemma-keyframes" hidden></div>
+          <div id="medgemma-narrative-card" class="medgemma-narrative-card">
+            <p class="muted">Zodra een resultaat-CSV geladen is, verschijnt hier direct de deterministische samenvatting en kun je met één klik een numeriek gecontroleerde MedGemma 2-uitleg genereren.</p>
+          </div>
+        </div>
         <div class="subsection-heading">
           <h3>Compartment model</h3>
           <span id="compartment-summary">Loaded from the run's own schema</span>
@@ -1114,27 +1160,98 @@
           <button id="remote-connect-btn" class="primary" type="button">Check connection</button>
           <button id="remote-reload-nodes-btn" type="button">Reload connections</button>
         </div>
-        <p class="field-help">Uses your existing CLI connection and SSH configuration. Jobs continue on the remote worker when you close this app.</p>
+        <p class="field-help">Uses your existing Tailscale/SSH configuration (`~/.iints/compute_nodes.yaml`). Jobs continue independently on the Jetson Orin Nano when you close this app or commute.</p>
         <div id="remote-hardware" class="remote-hardware-grid" aria-live="polite"><p class="muted">Check a connection to view its GPU, runtimes, memory and disk space.</p></div>
         <p id="remote-probe-time" class="field-help">Hardware readings are snapshots from the worker, not continuous measurements.</p>
       </section>
 
       <section class="panel remote-submit-panel" data-view-panel="compute" hidden>
-        <div class="panel-heading"><h2>Start a remote experiment</h2><p>Runs on the selected node</p></div>
+        <div class="panel-heading"><div><h2>Temporal-interval &amp; multi-horizon experiment designer</h2></div><p>Executes asynchronously on Orin CUDA &amp; TensorRT (`clinical_use=false`)</p></div>
         <div class="field-grid">
-          <label class="wide-field">Experiment<select id="remote-preset">
-            <option value="synthetic_baselines">Quick synthetic baselines · Persistence &amp; Ridge</option>
-            <option value="synthetic_study">Synthetic neural study · GRU &amp; TCN</option>
-            <option value="ohio_study">OhioT1DM neural study · server dataset</option>
-            <option value="edge_benchmark">Edge benchmark · ONNX / TensorRT when available</option>
+          <label class="wide-field">Research protocol<select id="remote-preset">
+            <option value="synthetic_interval_sweep" selected>Temporal interval sweep · Multi-horizon &amp; lookback grid (Synthetic cohort)</option>
+            <option value="ohio_interval_sweep">OhioT1DM temporal interval sweep · Multi-horizon &amp; lookback grid (Server dataset)</option>
+            <option value="synthetic_study">Single-interval neural study · GRU, TCN, robustness &amp; TensorRT (Synthetic)</option>
+            <option value="ohio_study">OhioT1DM single-interval neural study · GRU, TCN &amp; robustness (Server dataset)</option>
+            <option value="synthetic_baselines">Quick baselines · Persistence &amp; SVD-Ridge</option>
+            <option value="edge_benchmark">Edge latency &amp; parity benchmark · PyTorch vs ONNX / TensorRT FP16</option>
           </select></label>
-          <label>Seed<input id="remote-seed" type="number" min="0" max="2147483647" value="42" /></label>
-          <label>Synthetic subjects<input id="remote-subjects" type="number" min="2" max="50" value="6" /></label>
-          <label>Maximum training epochs<input id="remote-epochs" type="number" min="1" max="100" value="5" /><small class="field-help">For neural studies and edge benchmarks.</small></label>
           <label id="remote-dataset-field" hidden>OhioT1DM alias on worker<select id="remote-dataset-key"><option value="">Check the remote dataset aliases first</option></select></label>
         </div>
+
+        <div id="remote-sweep-fields" class="field-grid remote-interval-box">
+          <label>Prediction horizons (min, comma-separated)
+            <input id="remote-horizons" value="15, 30, 60, 90" spellcheck="false" />
+            <small class="field-help">Evaluates accuracy &amp; prediction-interval fan across each future horizon (5–180 min).</small>
+          </label>
+          <label>Historical lookback windows (min, comma-separated)
+            <input id="remote-histories" value="30, 60, 120" spellcheck="false" />
+            <small class="field-help">Evaluated on identical matched test timestamps to eliminate post-gap selection bias.</small>
+          </label>
+          <label>CGM sampling intervals (min, comma-separated)
+            <input id="remote-cadences" value="5" spellcheck="false" />
+            <small class="field-help">Keep fixed at 5 min for lookback studies, or vary (5, 10, 15) in a separate cadence study.</small>
+          </label>
+        </div>
+
+        <div id="remote-single-fields" class="field-grid remote-interval-box" hidden>
+          <label>Prediction horizon (minutes)
+            <select id="remote-horizon">
+              <option value="15">15 minutes (+3 steps)</option>
+              <option value="30" selected>30 minutes (+6 steps)</option>
+              <option value="45">45 minutes (+9 steps)</option>
+              <option value="60">60 minutes (+12 steps)</option>
+              <option value="90">90 minutes (+18 steps)</option>
+              <option value="120">120 minutes (+24 steps)</option>
+            </select>
+          </label>
+          <label>Historical lookback window (minutes)
+            <select id="remote-history">
+              <option value="30">30 minutes history</option>
+              <option value="60" selected>60 minutes history (standard)</option>
+              <option value="90">90 minutes history</option>
+              <option value="120">120 minutes history (extended)</option>
+              <option value="180">180 minutes history (3 hours)</option>
+            </select>
+          </label>
+          <label>CGM sampling cadence (minutes)
+            <select id="remote-cadence">
+              <option value="5" selected>5 min (standard CGM)</option>
+              <option value="10">10 min subsampled</option>
+              <option value="15">15 min (flash cadence)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field-grid">
+          <label>Conformal prediction interval (PI)
+            <select id="remote-conformal-level">
+              <option value="80">80% split-conformal PI (α = 0.20)</option>
+              <option value="90" selected>90% split-conformal PI (α = 0.10)</option>
+              <option value="95">95% split-conformal PI (α = 0.05)</option>
+            </select>
+          </label>
+          <label>Neural seed replications
+            <select id="remote-seed-count">
+              <option value="1">1 seed (fast exploration)</option>
+              <option value="3" selected>3 seeds (mean ± SD)</option>
+              <option value="5">5 seeds (publication protocol)</option>
+            </select>
+          </label>
+          <label>Base seed<input id="remote-seed" type="number" min="0" max="2147483647" value="42" /></label>
+          <label>Synthetic subjects<input id="remote-subjects" type="number" min="2" max="50" value="8" /></label>
+          <label>Max training epochs<input id="remote-epochs" type="number" min="1" max="200" value="25" /><small class="field-help">Early stopping on embargoed validation MAE.</small></label>
+          <label class="checkbox-field remote-trt-check">
+            <input id="remote-tensorrt" type="checkbox" checked />
+            <span>Compile native FP16 TensorRT <code>.plan</code> engines via JetPack <code>trtexec</code></span>
+          </label>
+        </div>
+
+        <p id="remote-grid-preview" class="remote-grid-preview">Factorial protocol preview will update here.</p>
         <p id="remote-preset-help" class="field-help">Uses synthetic data generated on the worker. No local patient data is uploaded.</p>
-        <button id="remote-submit-btn" class="primary" type="button" disabled>Submit experiment</button>
+        <div class="button-row">
+          <button id="remote-submit-btn" class="primary" type="button" disabled>Submit experiment to Jetson</button>
+        </div>
         <p id="remote-submit-status" class="field-help" role="status">Check a connection before submitting.</p>
       </section>
 
@@ -1146,10 +1263,30 @@
       </section>
 
       <section class="panel remote-details-panel" data-view-panel="compute" hidden>
-        <div class="panel-heading"><h2>Selected job</h2><span id="remote-selected-label">No job selected</span></div>
+        <div class="panel-heading"><h2>Selected job &amp; temporal-interval analysis</h2><span id="remote-selected-label">No job selected</span></div>
         <progress id="remote-progress" max="100" value="0" aria-label="Selected remote job progress"></progress>
-        <p id="remote-job-detail" class="field-help">Select a job to inspect its actual progress and logs.</p>
-        <div class="button-row"><button id="remote-job-refresh-btn" type="button" disabled>Refresh logs</button><button id="remote-cancel-btn" class="danger" type="button" disabled>Cancel selected job</button></div>
+        <p id="remote-job-detail" class="field-help">Select a job to inspect its actual progress, temporal-interval curves, and logs.</p>
+        <div class="button-row"><button id="remote-job-refresh-btn" type="button" disabled>Refresh job &amp; logs</button><button id="remote-cancel-btn" class="danger" type="button" disabled>Cancel selected job</button></div>
+
+        <div id="remote-analysis-box" class="remote-analysis-box" hidden>
+          <div class="chart-tab-bar">
+            <button id="remote-chart-horizon-btn" class="chart-tab-btn is-active" type="button">Horizon scaling (Matched MAE vs Δt)</button>
+            <button id="remote-chart-uncertainty-btn" class="chart-tab-btn" type="button">Conformal PI width &amp; coverage</button>
+            <button id="remote-chart-lookback-btn" class="chart-tab-btn" type="button">Lookback window &amp; cadence gain</button>
+          </div>
+          <div class="chart-viewport">
+            <div class="chart-canvas-container">
+              <canvas id="remote-interval-canvas" width="880" height="360"></canvas>
+            </div>
+            <div class="chart-explanation">
+              <p id="remote-chart-caption" class="muted">Select a completed study job to visualize horizon degradation, conformal interval width, and lookback context effects.</p>
+            </div>
+          </div>
+          <div class="fc-table-scroll">
+            <table id="remote-interval-table"></table>
+          </div>
+        </div>
+
         <details class="secondary-details" open><summary>Worker logs · last 64 KiB per stream</summary><pre id="remote-logs" class="status-box remote-log-output" tabindex="0">No logs loaded.</pre></details>
         <div class="field-control"><label for="remote-output">Local results folder</label><div class="path-picker"><input id="remote-output" value="~/IINTS-Jetson-Results" spellcheck="false" /><button id="remote-output-browse-btn" type="button">Choose folder...</button></div></div>
         <div class="button-row"><button id="remote-download-btn" class="primary" type="button" disabled>Download &amp; open verified results</button><button id="remote-open-study-btn" type="button" hidden>Open imported study</button></div>
@@ -1280,8 +1417,10 @@
 
         <div class="chart-tab-bar">
           <button class="chart-tab-btn is-active" data-fc-chart="accuracy">Clean &amp; glycemic-range MAE</button>
+          <button class="chart-tab-btn" data-fc-chart="intervals">Temporal intervals (Horizons &amp; PI)</button>
           <button class="chart-tab-btn" data-fc-chart="robustness">CGM dropout, noise &amp; delay</button>
           <button class="chart-tab-btn" data-fc-chart="sandbox">12-sample CGM fault sandbox</button>
+          <button class="chart-tab-btn" data-fc-chart="mcu_fan">&lt;2 KB INT8 multi-horizon fan (Rust)</button>
           <button class="chart-tab-btn" data-fc-chart="edge">Batch-size-1 edge latency</button>
         </div>
 
@@ -1302,6 +1441,8 @@
                 <option value="clean:0">Clean unperturbed sensor</option>
                 <option value="dropout_locf:15">15 min signal dropout + LOCF</option>
                 <option value="dropout_locf:30">30 min signal dropout + LOCF</option>
+                <option value="compression_pisa:25">-25 mg/dL PISA nocturnal compression</option>
+                <option value="compression_pisa:40">-40 mg/dL severe PISA compression</option>
                 <option value="sensor_noise:10">Colored AR(1) noise (SD 10 mg/dL)</option>
                 <option value="sensor_delay:10">10 min delayed sensor lag</option>
                 <option value="sensor_delay:15">15 min delayed sensor lag</option>
@@ -1313,8 +1454,40 @@
                 <input id="forecasting-window-values" value="118, 122, 128, 136, 145, 154, 163, 171, 178, 184, 189, 193" spellcheck="false" />
                 <button id="forecasting-predict-window-btn" class="primary" type="button">Evaluate window</button>
               </div>
-              <small class="field-help">Read-only research estimate (<code>clinical_use=false</code>); compares clean vs perturbed forecast per checkpoint.</small>
+              <small class="field-help">Read-only research estimate (<code>clinical_use=false</code>); compares clean vs perturbed forecast.</small>
             </div>
+          </div>
+
+          <div id="forecasting-mcu-controls" class="academic-fields" hidden>
+            <label>
+              Embedded <code>#![no_std]</code> Rust INT8 model
+              <select id="forecasting-mcu-model">
+                <option value="physics_gated_hybrid" selected>Physics-Gated Lazy Hybrid INT8 (3,196 B · 0 clean penalty)</option>
+                <option value="micro_c12_fault_kd">Micro-C12 Fault-Hardened INT8 (1,484p · 1,964 B ROM)</option>
+                <option value="nano_c8_fault_kd">Nano-C8 Fault-Hardened INT8 (868p · 1,216 B ROM)</option>
+                <option value="micro_c12_std">Micro-C12 Standard INT8 (1,964 B · clean-only ref)</option>
+              </select>
+            </label>
+            <label>
+              Active basal (U/hr)
+              <input id="forecasting-mcu-basal" type="number" min="0" max="15" step="0.05" value="0.85" />
+            </label>
+            <label>
+              Recent bolus insulin (U)
+              <input id="forecasting-mcu-bolus-u" type="number" min="0" max="30" step="0.5" value="0.0" />
+            </label>
+            <label>
+              Bolus time (min ago)
+              <input id="forecasting-mcu-bolus-ago" type="number" min="0" max="300" step="5" value="20" />
+            </label>
+            <label>
+              Recent meal carbs (g)
+              <input id="forecasting-mcu-carbs-g" type="number" min="0" max="250" step="5" value="25" />
+            </label>
+            <label>
+              Meal time (min ago)
+              <input id="forecasting-mcu-meal-ago" type="number" min="0" max="240" step="5" value="30" />
+            </label>
           </div>
         </div>
 
@@ -1335,11 +1508,12 @@
 
         <div class="chart-tab-bar">
           <button class="chart-tab-btn is-active" data-fc-table="summary">Held-out test summary</button>
-          <button class="chart-tab-btn" data-fc-table="paired">Paired Wilcoxon &amp; 95% CI</button>
+          <button class="chart-tab-btn" data-fc-table="intervals">Temporal interval grid (Matched N &amp; PI)</button>
+          <button class="chart-tab-btn" data-fc-table="paired">Paired ΔMAE &amp; 95% BCa CI</button>
           <button class="chart-tab-btn" data-fc-table="glycemic">Glycemic strata (&lt;70 / 70–180 / &gt;180)</button>
           <button class="chart-tab-btn" data-fc-table="robustness">CGM fault robustness</button>
           <button class="chart-tab-btn" data-fc-table="registry">Model Registry (SHA-256)</button>
-          <button class="chart-tab-btn" data-fc-table="edge">Edge parity &amp; latency</button>
+          <button class="chart-tab-btn" data-fc-table="edge">Edge cost, parity &amp; latency</button>
         </div>
 
         <p id="forecasting-table-caption" class="muted">Held-out test metrics across Persistence, Ridge, GRU, and Causal TCN.</p>

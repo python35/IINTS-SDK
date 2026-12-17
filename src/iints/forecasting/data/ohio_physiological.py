@@ -35,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from defusedxml import ElementTree as DET
 import numpy as np
@@ -171,12 +171,12 @@ def _compute_subject_causal_pkpd_on_grid(
     grid_ns = grid_ts.astype("datetime64[ns]").astype(np.int64)
 
     # 1. Active Basal Rate on 5-min grid (Zero-Order Hold strictly from past basal changes <= grid_ts)
-    basals = sorted(events["basal"], key=lambda d: d["ts"])  # type: ignore[arg-type,return-value]
+    basals: List[Dict[str, Any]] = sorted(events["basal"], key=lambda d: str(d["ts"]))
     if train_fit_cutoff_ns is not None:
         train_basal_rates = [
             float(b["rate_u_hr"])
             for b in basals
-            if b["split"] == "train" and int(pd.Timestamp(b["ts"]).value) <= train_fit_cutoff_ns  # type: ignore[arg-type]
+            if b["split"] == "train" and int(pd.Timestamp(b["ts"]).value) <= train_fit_cutoff_ns
         ]
     else:
         train_basal_rates = [float(b["rate_u_hr"]) for b in basals if b["split"] == "train"]
@@ -305,7 +305,7 @@ def load_ohiot1dm_multivariate_dataset(
             subj_events[sid][k].extend(evs[k])
 
     aug_frames: List[pd.DataFrame] = []
-    for sid, s_df in canonical.groupby("subject_id", sort=False):
+    for grp_sid, s_df in canonical.groupby("subject_id", sort=False):
         s_ord = s_df.sort_values("timestamp").reset_index(drop=True)
         valid_ts_mask = s_ord["timestamp"].notna().to_numpy(dtype=bool)
         for col in ("iob_units", "insulin_activity", "cob_grams", "carb_ra", "circadian_sin", "circadian_cos"):
@@ -317,7 +317,7 @@ def load_ohiot1dm_multivariate_dataset(
             if tr_ts.size >= 4:
                 cut_pos = max(0, min(tr_ts.size - 1, int(np.floor(tr_ts.size * 0.85)) - 1))
                 tf_cut_ns = int(tr_ts[cut_pos].astype("datetime64[ns]").astype(np.int64))
-            evs = subj_events.get(str(sid), {"basal": [], "temp_basal": [], "bolus": [], "meal": []})
+            evs = subj_events.get(str(grp_sid), {"basal": [], "temp_basal": [], "bolus": [], "meal": []})
             ch_dict = _compute_subject_causal_pkpd_on_grid(ts_arr, evs, cfg, train_fit_cutoff_ns=tf_cut_ns)
             for col, vals in ch_dict.items():
                 s_ord.loc[valid_ts_mask, col] = vals
@@ -513,8 +513,9 @@ def build_multivariate_partitioned_windows(
     test_parts: List[SplitWindows] = []
     purged_total = 0
 
-    for (subj, split), grp in canonical_mv.groupby(["subject_id", "source_split"], sort=True):
-        sw = _extract_multivariate_stream_windows(grp, str(subj), wspec, extra_columns)
+    for grp_key, grp in canonical_mv.groupby(["subject_id", "source_split"], sort=True):
+        subj_key, split = grp_key if isinstance(grp_key, tuple) else (grp_key, "train")
+        sw = _extract_multivariate_stream_windows(grp, str(subj_key), wspec, extra_columns)
         if len(sw) == 0:
             continue
         if split == "test":

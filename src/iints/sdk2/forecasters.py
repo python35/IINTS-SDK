@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Sequence, Type
+from typing import Callable, Dict, List, Literal, Optional, Sequence, Type
 
 import numpy as np
 import pandas as pd
@@ -42,6 +42,9 @@ __all__ = [
     "AR2Forecaster",
     "RidgeWindowMLForecaster",
     "MechanisticKalmanGrayBoxForecaster",
+    "SymbolicMicrodynamicsSDK2Forecaster",
+    "SymbolicContext133pSDK2Forecaster",
+    "ANiveauCGM25SDK2Forecaster",
     "register_forecaster",
     "list_forecasters",
     "create_forecaster",
@@ -174,7 +177,8 @@ class LinearSavgolForecaster(GlucoseForecaster):
         self._resid_sd: Dict[int, float] = {}
 
     def fit(self, warmup_history: pd.DataFrame, step_minutes: float = 5.0) -> None:
-        g = pd.Series(warmup_history["sensor_mgdl"].to_numpy(dtype=float)).ffill().bfill().to_numpy()
+        raw = warmup_history["sensor_mgdl"].to_numpy(dtype=float)
+        g = pd.Series(raw).ffill().fillna(120.0).to_numpy(dtype=float)
         diffs = np.diff(g)
         base_sd = float(np.std(diffs)) if diffs.size > 5 else 6.0
         for h in (30, 60, 120):
@@ -188,7 +192,7 @@ class LinearSavgolForecaster(GlucoseForecaster):
     ) -> ForecastOutput:
         raw = causal_history["sensor_mgdl"].to_numpy(dtype=float)
         last_val, stale_steps = _last_valid_and_staleness(raw)
-        filled = pd.Series(raw).ffill().bfill().to_numpy()
+        filled, _, _ = _causal_last_valid_arrays(raw, default_val=120.0)
         if len(filled) >= 7:
             w = min(9, len(filled[-9:]) | 1)
             slope = float(savgol_filter(filled[-9:], w, 2, deriv=1, delta=step_minutes)[-1])
@@ -360,7 +364,7 @@ class RidgeWindowMLForecaster(GlucoseForecaster):
 
     def fit(self, warmup_history: pd.DataFrame, step_minutes: float = 5.0) -> None:
         raw = warmup_history["sensor_mgdl"].to_numpy(dtype=float)
-        g_filled = pd.Series(raw).ffill().bfill().fillna(130.0).to_numpy()
+        g_filled, _, _ = _causal_last_valid_arrays(raw, default_val=130.0)
         ins = warmup_history.get("insulin_u", pd.Series(0.0, index=warmup_history.index)).to_numpy(dtype=float)
         carbs = warmup_history.get("carbs_announced_g", pd.Series(0.0, index=warmup_history.index)).to_numpy(dtype=float)
 
@@ -368,22 +372,30 @@ class RidgeWindowMLForecaster(GlucoseForecaster):
             k = max(1, int(round(h / step_minutes)))
             if len(g_filled) <= k + 15:
                 continue
-            xs, ys = [], []
+            xs, ys, orig_indices = [], [], []
             for idx in range(12, len(g_filled) - k):
                 if not np.isfinite(raw[idx + k]):
                     continue
                 stale = 0 if np.isfinite(raw[idx]) else 2
                 xs.append(self._feature_vector(g_filled, ins, carbs, idx, stale))
                 ys.append(raw[idx + k] - g_filled[idx])
+                orig_indices.append(idx)
             if len(xs) >= 25:
                 design = np.vstack(xs)
                 target = np.asarray(ys, dtype=float)
+                orig_arr = np.asarray(orig_indices, dtype=int)
                 cut = max(15, int(0.75 * len(design)))
                 pen = self.alpha * np.eye(design.shape[1])
                 pen[0, 0] = 1e-6
                 w = np.linalg.solve(design[:cut].T @ design[:cut] + pen, design[:cut].T @ target[:cut])
                 self._weights[h] = w
-                if len(design) - cut >= 5:
+                # Purge overlap (`k` target steps + `12` lookback steps) between fit and conformal calibration
+                min_cal_orig = int(orig_arr[cut - 1]) + k + 12
+                cal_mask = orig_arr >= min_cal_orig
+                if int(np.sum(cal_mask)) >= 5:
+                    cal_err = np.abs(target[cal_mask] - design[cal_mask] @ w)
+                    self._conf_sd[h] = float(np.quantile(cal_err, 0.90) / Z_90)
+                elif len(design) - cut >= 5:
                     cal_err = np.abs(target[cut:] - design[cut:] @ w)
                     self._conf_sd[h] = float(np.quantile(cal_err, 0.90) / Z_90)
                 else:
@@ -397,7 +409,7 @@ class RidgeWindowMLForecaster(GlucoseForecaster):
     ) -> ForecastOutput:
         raw = causal_history["sensor_mgdl"].to_numpy(dtype=float)
         last_val, stale_steps = _last_valid_and_staleness(raw)
-        g_filled = pd.Series(raw).ffill().bfill().fillna(last_val).to_numpy()
+        g_filled, _, _ = _causal_last_valid_arrays(raw, default_val=130.0)
         ins = causal_history.get("insulin_u", pd.Series(0.0, index=causal_history.index)).to_numpy(dtype=float)
         carbs = causal_history.get("carbs_announced_g", pd.Series(0.0, index=causal_history.index)).to_numpy(dtype=float)
         feat = self._feature_vector(g_filled, ins, carbs, len(g_filled) - 1, stale_steps)
@@ -638,6 +650,585 @@ def _create_v2_pediatric_aware_sdk2(**kwargs: object) -> GlucoseForecaster:
     return V2PediatricAwareSDK2Forecaster(**kwargs)  # type: ignore[arg-type]
 
 
+class SymbolicMicrodynamicsSDK2Forecaster(GlucoseForecaster):
+    """SDK 2.0 causal adapter for `Symbolic 11p` and `SymbolicSparse 61p` (`FP64` & `C99 Q8/Q12/Q16`).
+
+    Validated native microdynamics horizon grid: `+5 .. +60 min` (`12` five-minute steps).
+    For horizons beyond `+60 min` (e.g. `+120 min`), holds the `+60 min` state forecast with
+    sqrt-horizon uncertainty scaling (`validated_max_horizon_minutes = 60`).
+    """
+
+    validated_max_horizon_minutes: int = 60
+
+    def __init__(
+        self,
+        *,
+        variant: Literal["11p", "61p"] = "11p",
+        fixed_point_q8: bool = False,
+        max_step_gap_minutes: float = 7.5,
+        enforce_monotone_low_glucose: bool = True,
+    ) -> None:
+        self.variant: Literal["11p", "61p"] = variant
+        self.fixed_point_q8 = bool(fixed_point_q8)
+        self.max_step_gap_minutes = float(max_step_gap_minutes)
+        self.enforce_monotone_low_glucose = bool(enforce_monotone_low_glucose)
+        if variant == "11p":
+            self.model_id = "symbolic_11p_q8" if self.fixed_point_q8 else "symbolic_11p"
+        else:
+            self.model_id = "symbolic_sparse_61p_q8" if self.fixed_point_q8 else "symbolic_sparse_61p"
+        self._conf_sd_by_step: Dict[int, float] = {}
+
+    def _weight_overrides(self) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        if not self.enforce_monotone_low_glucose:
+            return None, None
+        from iints.forecasting.models.symbolic_microdynamics import (
+            FROZEN_B11_FP64,
+            FROZEN_B61_FP64,
+            FROZEN_W11_FP64,
+            FROZEN_W61_FP64,
+            project_symbolic_weights_monotone,
+        )
+
+        if self.variant == "11p":
+            return project_symbolic_weights_monotone(
+                FROZEN_W11_FP64,
+                FROZEN_B11_FP64,
+                zero_rescue_rebound=True,
+                is_quadratic_11p=True,
+            )
+        return project_symbolic_weights_monotone(
+            FROZEN_W61_FP64,
+            FROZEN_B61_FP64,
+            zero_rescue_rebound=True,
+            is_quadratic_11p=False,
+        )
+
+    def fit(self, warmup_history: pd.DataFrame, step_minutes: float = 5.0) -> None:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_stream_series
+
+        raw = warmup_history["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            warmup_history["t_min"].to_numpy(dtype=float)
+            if "t_min" in warmup_history.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_stream_series(
+            raw,
+            variant=self.variant,
+            fixed_point_q8=self.fixed_point_q8,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        for step_k in range(1, 13):
+            if len(raw) <= step_k + 8:
+                continue
+            orig = np.arange(0, len(raw) - step_k, dtype=int)
+            ok = (stale[orig] == 0) & np.isfinite(preds_12[orig, step_k - 1]) & np.isfinite(raw[orig + step_k])
+            if int(np.sum(ok)) >= 8:
+                abs_err = np.abs(raw[orig[ok] + step_k] - preds_12[orig[ok], step_k - 1])
+                self._conf_sd_by_step[step_k] = max(2.0, float(np.quantile(abs_err, 0.90) / Z_90))
+
+    def _step_sd(self, eff_steps: int) -> float:
+        clamped = min(12, max(1, int(eff_steps)))
+        base = self._conf_sd_by_step.get(clamped, 4.5 * float(np.sqrt(clamped)))
+        if eff_steps <= 12:
+            return base
+        return base * float(np.sqrt(float(eff_steps) / 12.0))
+
+    def predict_horizons(
+        self,
+        causal_history: pd.DataFrame,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> ForecastOutput:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_stream_series
+
+        raw = causal_history["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            causal_history["t_min"].to_numpy(dtype=float)
+            if "t_min" in causal_history.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_stream_series(
+            raw,
+            variant=self.variant,
+            fixed_point_q8=self.fixed_point_q8,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        st = int(stale[-1]) if len(stale) > 0 else 0
+        row_fc = preds_12[-1] if len(preds_12) > 0 and np.isfinite(preds_12[-1, 0]) else np.full(12, 120.0)
+
+        pt, lo, hi = {}, {}, {}
+        for h in horizons_minutes:
+            eff_k = max(1, int(round(float(h) / float(step_minutes)))) + st
+            col = min(11, eff_k - 1)
+            pred = float(np.clip(row_fc[col], 40.0, 400.0))
+            sd = self._step_sd(eff_k)
+            pt[int(h)] = pred
+            lo[int(h)] = float(np.clip(pred - Z_90 * sd, 20.0, 500.0))
+            hi[int(h)] = float(np.clip(pred + Z_90 * sd, 20.0, 500.0))
+        return ForecastOutput(pt, lo, hi)
+
+    def predict_trace_batch_causal(
+        self,
+        blind_view: pd.DataFrame,
+        eval_origins: np.ndarray,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_stream_series
+
+        raw = blind_view["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            blind_view["t_min"].to_numpy(dtype=float)
+            if "t_min" in blind_view.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_stream_series(
+            raw,
+            variant=self.variant,
+            fixed_point_q8=self.fixed_point_q8,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        nan_rows = ~np.isfinite(preds_12[:, 0])
+        if np.any(nan_rows):
+            preds_12 = preds_12.copy()
+            preds_12[nan_rows] = 120.0
+
+        st_orig = stale[eval_origins]
+        fc_orig = preds_12[eval_origins]
+        rows_idx = np.arange(len(eval_origins))
+        out: Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        for h in horizons_minutes:
+            k_base = max(1, int(round(float(h) / float(step_minutes))))
+            eff_k = k_base + st_orig
+            cols = np.minimum(11, eff_k - 1)
+            preds = np.clip(fc_orig[rows_idx, cols], 40.0, 400.0)
+            sds = np.array([self._step_sd(int(ek)) for ek in eff_k], dtype=np.float64)
+            out[int(h)] = (
+                preds,
+                np.clip(preds - Z_90 * sds, 20.0, 500.0),
+                np.clip(preds + Z_90 * sds, 20.0, 500.0),
+            )
+        return out
+
+
+class ANiveauCGM25SDK2Forecaster(GlucoseForecaster):
+    """SDK 2.0 causal 25-feature multi-scale slope-ratio + glucose-level Ridge (`alpha = 200.0`)."""
+
+    model_id = "a_niveau_cgm_25f"
+
+    def __init__(self, alpha: float = 200.0, max_step_gap_minutes: float = 7.5) -> None:
+        self.alpha = float(alpha)
+        self.max_step_gap_minutes = float(max_step_gap_minutes)
+        self._weights_by_step: Dict[int, tuple[np.ndarray, float]] = {}
+        self._conf_sd_by_step: Dict[int, float] = {}
+
+    def fit(self, warmup_history: pd.DataFrame, step_minutes: float = 5.0) -> None:
+        from iints.forecasting.models.symbolic_microdynamics import (
+            _fit_standardized_ridge_folded,
+            extract_causal_a_niveau_timeline25,
+        )
+
+        raw = warmup_history["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            warmup_history["t_min"].to_numpy(dtype=float)
+            if "t_min" in warmup_history.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        feats, valid = extract_causal_a_niveau_timeline25(
+            raw,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            require_full_25=False,
+        )
+        for step_k in sorted({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 24}):
+            if len(raw) <= step_k + 30:
+                continue
+            orig = np.arange(0, len(raw) - step_k, dtype=int)
+            ok = valid[orig] & np.isfinite(raw[orig]) & np.isfinite(raw[orig + step_k])
+            idx_ok = orig[ok]
+            if idx_ok.size < 25:
+                continue
+            x_all = feats[idx_ok]
+            y_all = raw[idx_ok + step_k] - raw[idx_ok]
+            cut = max(16, int(0.75 * len(x_all)))
+            w_mat, b_vec = _fit_standardized_ridge_folded(x_all[:cut], y_all[:cut], self.alpha)
+            w_row = w_mat[0]
+            b_val = float(b_vec[0])
+            self._weights_by_step[step_k] = (w_row, b_val)
+
+            # Strict horizon + 25-step lookback purge before conformal calibration
+            min_cal_idx = int(idx_ok[cut - 1]) + step_k + 25
+            cal_mask = idx_ok >= min_cal_idx
+            if int(np.sum(cal_mask)) >= 6:
+                cal_err = np.abs(y_all[cal_mask] - (x_all[cal_mask] @ w_row + b_val))
+                self._conf_sd_by_step[step_k] = max(2.0, float(np.quantile(cal_err, 0.90) / Z_90))
+            elif len(x_all) - cut >= 6:
+                cal_err = np.abs(y_all[cut:] - (x_all[cut:] @ w_row + b_val))
+                self._conf_sd_by_step[step_k] = max(2.0, float(np.quantile(cal_err, 0.90) / Z_90))
+            else:
+                self._conf_sd_by_step[step_k] = max(2.5, float(np.std(y_all - (x_all @ w_row + b_val))))
+
+    def _lookup_head(self, eff_k: int) -> tuple[Optional[tuple[np.ndarray, float]], float]:
+        if eff_k in self._weights_by_step:
+            return self._weights_by_step[eff_k], self._conf_sd_by_step.get(eff_k, 5.0 * float(np.sqrt(eff_k)))
+        if not self._weights_by_step:
+            return None, 5.0 * float(np.sqrt(max(1, eff_k)))
+        nearest = min(self._weights_by_step.keys(), key=lambda k: abs(k - eff_k))
+        base_sd = self._conf_sd_by_step.get(nearest, 5.0 * float(np.sqrt(nearest)))
+        scale = float(np.sqrt(max(1.0, float(eff_k) / float(max(1, nearest)))))
+        return self._weights_by_step[nearest], base_sd * scale
+
+    def predict_horizons(
+        self,
+        causal_history: pd.DataFrame,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> ForecastOutput:
+        from iints.forecasting.models.symbolic_microdynamics import extract_causal_a_niveau_timeline25
+
+        raw = causal_history["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            causal_history["t_min"].to_numpy(dtype=float)
+            if "t_min" in causal_history.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        last_val, stale_steps = _last_valid_and_staleness(raw)
+        feats, valid = extract_causal_a_niveau_timeline25(
+            raw,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            require_full_25=False,
+        )
+        valid_rows = np.flatnonzero(valid)
+        feat_vec = feats[valid_rows[-1]] if valid_rows.size > 0 else None
+
+        pt, lo, hi = {}, {}, {}
+        for h in horizons_minutes:
+            eff_k = max(1, int(round(float(h) / float(step_minutes)))) + stale_steps
+            wb, sd = self._lookup_head(eff_k)
+            if feat_vec is not None and wb is not None:
+                delta = float(feat_vec @ wb[0] + wb[1])
+                pred = float(np.clip(last_val + np.clip(delta, -180.0, 180.0), 40.0, 400.0))
+            else:
+                pred = float(np.clip(last_val, 40.0, 400.0))
+            pt[int(h)] = pred
+            lo[int(h)] = float(np.clip(pred - Z_90 * sd, 20.0, 500.0))
+            hi[int(h)] = float(np.clip(pred + Z_90 * sd, 20.0, 500.0))
+        return ForecastOutput(pt, lo, hi)
+
+    def predict_trace_batch_causal(
+        self,
+        blind_view: pd.DataFrame,
+        eval_origins: np.ndarray,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        from iints.forecasting.models.symbolic_microdynamics import extract_causal_a_niveau_timeline25
+
+        raw = blind_view["sensor_mgdl"].to_numpy(dtype=float)
+        t_min = (
+            blind_view["t_min"].to_numpy(dtype=float)
+            if "t_min" in blind_view.columns
+            else np.arange(len(raw), dtype=float) * float(step_minutes)
+        )
+        last_vals, _, stale_all = _causal_last_valid_arrays(raw, default_val=120.0)
+        feats, valid = extract_causal_a_niveau_timeline25(
+            raw,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            require_full_25=False,
+        )
+        # Forward-carry last valid causal feature vector across dropout ticks (strictly causal)
+        feats_carried = np.zeros_like(feats)
+        has_feat = np.zeros(len(raw), dtype=bool)
+        cur_f: Optional[np.ndarray] = None
+        for i in range(len(raw)):
+            if valid[i]:
+                cur_f = feats[i]
+            if cur_f is not None:
+                feats_carried[i] = cur_f
+                has_feat[i] = True
+
+        g_orig = last_vals[eval_origins]
+        st_orig = stale_all[eval_origins]
+        f_orig = feats_carried[eval_origins]
+        ok_orig = has_feat[eval_origins]
+
+        out: Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        for h in horizons_minutes:
+            k_base = max(1, int(round(float(h) / float(step_minutes))))
+            preds = np.clip(g_orig, 40.0, 400.0).copy()
+            sds = np.empty(len(eval_origins), dtype=np.float64)
+            for u_ek in np.unique(k_base + st_orig):
+                m = (k_base + st_orig) == u_ek
+                wb, sd_val = self._lookup_head(int(u_ek))
+                sds[m] = sd_val
+                m_ok = m & ok_orig
+                if wb is not None and np.any(m_ok):
+                    deltas = np.clip(f_orig[m_ok] @ wb[0] + wb[1], -180.0, 180.0)
+                    preds[m_ok] = np.clip(g_orig[m_ok] + deltas, 40.0, 400.0)
+            out[int(h)] = (
+                preds,
+                np.clip(preds - Z_90 * sds, 20.0, 500.0),
+                np.clip(preds + Z_90 * sds, 20.0, 500.0),
+            )
+        return out
+
+
+def _create_symbolic_11p_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicMicrodynamicsSDK2Forecaster(variant="11p", fixed_point_q8=False, **kwargs)  # type: ignore[arg-type]
+
+
+def _create_symbolic_11p_q8_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicMicrodynamicsSDK2Forecaster(variant="11p", fixed_point_q8=True, **kwargs)  # type: ignore[arg-type]
+
+
+def _create_symbolic_61p_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicMicrodynamicsSDK2Forecaster(variant="61p", fixed_point_q8=False, **kwargs)  # type: ignore[arg-type]
+
+
+def _create_symbolic_61p_q8_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicMicrodynamicsSDK2Forecaster(variant="61p", fixed_point_q8=True, **kwargs)  # type: ignore[arg-type]
+
+
+class SymbolicContext133pSDK2Forecaster(GlucoseForecaster):
+    """SDK 2.0 causal adapter for 9-state `Symbolic_context 133p` (`FP64` & `Q8/Q18/Q14` fixed-point).
+
+    Uses 5-minute `basal_u`, `bolus_u`, and `carbs_announced_g` channels when exposed by
+    `MissingDataContract` (defaulting unexposed channels to `0.0`).
+    """
+
+    validated_max_horizon_minutes: int = 60
+
+    def __init__(
+        self,
+        *,
+        fixed_point_fp: bool = False,
+        max_step_gap_minutes: float = 7.5,
+        enforce_causal_pharmacology: bool = True,
+        enforce_monotone_low_glucose: bool = True,
+    ) -> None:
+        self.fixed_point_fp = bool(fixed_point_fp)
+        self.max_step_gap_minutes = float(max_step_gap_minutes)
+        self.enforce_causal_pharmacology = bool(enforce_causal_pharmacology)
+        self.enforce_monotone_low_glucose = bool(enforce_monotone_low_glucose)
+        self.model_id = "symbolic_context_133p_fp" if self.fixed_point_fp else "symbolic_context_133p"
+        self._conf_sd_by_step: Dict[int, float] = {}
+
+    def _weight_overrides(self) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        if not (self.enforce_causal_pharmacology or self.enforce_monotone_low_glucose):
+            return None, None
+        from iints.forecasting.models.symbolic_microdynamics import (
+            FROZEN_B133_FP64,
+            FROZEN_W133_FP64,
+            project_context_weights_causal,
+        )
+
+        w = FROZEN_W133_FP64.copy()
+        b = FROZEN_B133_FP64.copy()
+        if self.enforce_monotone_low_glucose:
+            w[:, 0] = 0.0
+            w[:, 3] = np.minimum(0.0, w[:, 3])
+            b[:] = 0.0
+        if self.enforce_causal_pharmacology:
+            w = project_context_weights_causal(
+                w,
+                enforce_monotone_low_glucose=self.enforce_monotone_low_glucose,
+            )
+        return w, b
+
+    @staticmethod
+    def _extract_view_channels(
+        df: pd.DataFrame,
+        step_minutes: float,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        raw = df["sensor_mgdl"].to_numpy(dtype=float)
+        n = len(raw)
+        t_min = (
+            df["t_min"].to_numpy(dtype=float)
+            if "t_min" in df.columns
+            else np.arange(n, dtype=float) * float(step_minutes)
+        )
+        bas = df["basal_u"].to_numpy(dtype=float) if "basal_u" in df.columns else np.zeros(n, dtype=float)
+        if "bolus_u" in df.columns:
+            bol = df["bolus_u"].to_numpy(dtype=float)
+        elif "insulin_u" in df.columns:
+            bol = np.maximum(0.0, df["insulin_u"].to_numpy(dtype=float) - bas)
+        else:
+            bol = np.zeros(n, dtype=float)
+        crb = (
+            df["carbs_announced_g"].to_numpy(dtype=float)
+            if "carbs_announced_g" in df.columns
+            else np.zeros(n, dtype=float)
+        )
+        return raw, bas, bol, crb, t_min
+
+    def fit(self, warmup_history: pd.DataFrame, step_minutes: float = 5.0) -> None:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_context_stream_series
+
+        raw, bas, bol, crb, t_min = self._extract_view_channels(warmup_history, step_minutes)
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_context_stream_series(
+            raw,
+            bas,
+            bol,
+            crb,
+            fixed_point_fp=self.fixed_point_fp,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        for step_k in range(1, 13):
+            if len(raw) <= step_k + 8:
+                continue
+            orig = np.arange(0, len(raw) - step_k, dtype=int)
+            ok = (stale[orig] == 0) & np.isfinite(preds_12[orig, step_k - 1]) & np.isfinite(raw[orig + step_k])
+            if int(np.sum(ok)) >= 8:
+                abs_err = np.abs(raw[orig[ok] + step_k] - preds_12[orig[ok], step_k - 1])
+                self._conf_sd_by_step[step_k] = max(2.0, float(np.quantile(abs_err, 0.90) / Z_90))
+
+    def _step_sd(self, eff_steps: int) -> float:
+        clamped = min(12, max(1, int(eff_steps)))
+        base = self._conf_sd_by_step.get(clamped, 4.5 * float(np.sqrt(clamped)))
+        if eff_steps <= 12:
+            return base
+        return base * float(np.sqrt(float(eff_steps) / 12.0))
+
+    def predict_horizons(
+        self,
+        causal_history: pd.DataFrame,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> ForecastOutput:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_context_stream_series
+
+        raw, bas, bol, crb, t_min = self._extract_view_channels(causal_history, step_minutes)
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_context_stream_series(
+            raw,
+            bas,
+            bol,
+            crb,
+            fixed_point_fp=self.fixed_point_fp,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        st = int(stale[-1]) if len(stale) > 0 else 0
+        row_fc = preds_12[-1] if len(preds_12) > 0 and np.isfinite(preds_12[-1, 0]) else np.full(12, 120.0)
+
+        pt, lo, hi = {}, {}, {}
+        for h in horizons_minutes:
+            eff_k = max(1, int(round(float(h) / float(step_minutes)))) + st
+            col = min(11, eff_k - 1)
+            pred = float(np.clip(row_fc[col], 40.0, 400.0))
+            sd = self._step_sd(eff_k)
+            pt[int(h)] = pred
+            lo[int(h)] = float(np.clip(pred - Z_90 * sd, 20.0, 500.0))
+            hi[int(h)] = float(np.clip(pred + Z_90 * sd, 20.0, 500.0))
+        return ForecastOutput(pt, lo, hi)
+
+    def predict_trace_batch_causal(
+        self,
+        blind_view: pd.DataFrame,
+        eval_origins: np.ndarray,
+        horizons_minutes: Sequence[int],
+        step_minutes: float = 5.0,
+    ) -> Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        from iints.forecasting.models.symbolic_microdynamics import symbolic_context_stream_series
+
+        raw, bas, bol, crb, t_min = self._extract_view_channels(blind_view, step_minutes)
+        w_ov, b_ov = self._weight_overrides()
+        _, preds_12, stale = symbolic_context_stream_series(
+            raw,
+            bas,
+            bol,
+            crb,
+            fixed_point_fp=self.fixed_point_fp,
+            time_minutes=t_min,
+            max_step_gap_minutes=self.max_step_gap_minutes,
+            w_override_fp64=w_ov,
+            b_override_fp64=b_ov,
+        )
+        nan_rows = ~np.isfinite(preds_12[:, 0])
+        if np.any(nan_rows):
+            preds_12 = preds_12.copy()
+            preds_12[nan_rows] = 120.0
+
+        st_orig = stale[eval_origins]
+        fc_orig = preds_12[eval_origins]
+        rows_idx = np.arange(len(eval_origins))
+        out: Dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        for h in horizons_minutes:
+            k_base = max(1, int(round(float(h) / float(step_minutes))))
+            eff_k = k_base + st_orig
+            cols = np.minimum(11, eff_k - 1)
+            preds = np.clip(fc_orig[rows_idx, cols], 40.0, 400.0)
+            sds = np.array([self._step_sd(int(ek)) for ek in eff_k], dtype=np.float64)
+            out[int(h)] = (
+                preds,
+                np.clip(preds - Z_90 * sds, 20.0, 500.0),
+                np.clip(preds + Z_90 * sds, 20.0, 500.0),
+            )
+        return out
+
+
+def _create_symbolic_ctx_133p_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicContext133pSDK2Forecaster(fixed_point_fp=False, **kwargs)  # type: ignore[arg-type]
+
+
+def _create_symbolic_ctx_133p_fp_sdk2(**kwargs: object) -> GlucoseForecaster:
+    return SymbolicContext133pSDK2Forecaster(fixed_point_fp=True, **kwargs)  # type: ignore[arg-type]
+
+
+def _create_symbolic_11p_obs780g_sdk2(**kwargs: object) -> GlucoseForecaster:
+    fc = SymbolicMicrodynamicsSDK2Forecaster(
+        variant="11p",
+        fixed_point_q8=False,
+        enforce_monotone_low_glucose=False,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    fc.model_id = "symbolic_11p_obs780g"
+    return fc
+
+
+def _create_symbolic_61p_obs780g_sdk2(**kwargs: object) -> GlucoseForecaster:
+    fc = SymbolicMicrodynamicsSDK2Forecaster(
+        variant="61p",
+        fixed_point_q8=False,
+        enforce_monotone_low_glucose=False,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    fc.model_id = "symbolic_sparse_61p_obs780g"
+    return fc
+
+
+def _create_symbolic_ctx_133p_obs780g_sdk2(**kwargs: object) -> GlucoseForecaster:
+    fc = SymbolicContext133pSDK2Forecaster(
+        fixed_point_fp=False,
+        enforce_causal_pharmacology=False,
+        enforce_monotone_low_glucose=False,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    fc.model_id = "symbolic_context_133p_obs780g"
+    return fc
+
+
 _FORECASTER_REGISTRY: Dict[str, Callable[..., GlucoseForecaster]] = {
     PersistenceForecaster.model_id: PersistenceForecaster,
     LinearSavgolForecaster.model_id: LinearSavgolForecaster,
@@ -647,6 +1238,16 @@ _FORECASTER_REGISTRY: Dict[str, Callable[..., GlucoseForecaster]] = {
     "iints_v2_physics_gated_int8": _create_v2_physics_gated_sdk2,
     "iints_v2_online_quarantined_int8": _create_v2_online_quarantined_sdk2,
     "iints_v2_pediatric_aware_int8": _create_v2_pediatric_aware_sdk2,
+    "symbolic_11p": _create_symbolic_11p_sdk2,
+    "symbolic_11p_q8": _create_symbolic_11p_q8_sdk2,
+    "symbolic_11p_obs780g": _create_symbolic_11p_obs780g_sdk2,
+    "symbolic_sparse_61p": _create_symbolic_61p_sdk2,
+    "symbolic_sparse_61p_q8": _create_symbolic_61p_q8_sdk2,
+    "symbolic_sparse_61p_obs780g": _create_symbolic_61p_obs780g_sdk2,
+    "symbolic_context_133p": _create_symbolic_ctx_133p_sdk2,
+    "symbolic_context_133p_fp": _create_symbolic_ctx_133p_fp_sdk2,
+    "symbolic_context_133p_obs780g": _create_symbolic_ctx_133p_obs780g_sdk2,
+    ANiveauCGM25SDK2Forecaster.model_id: ANiveauCGM25SDK2Forecaster,
     "baseline_v1": PersistenceForecaster,
     "statistical_ar2": AR2Forecaster,
     "ml_ridge": RidgeWindowMLForecaster,

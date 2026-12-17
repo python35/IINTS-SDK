@@ -78,7 +78,7 @@ class _SimulatorPhysiologyScalerView:
         )
 
 
-def _causal_sanitize_cgm_12(raw_g: Sequence[float], max_step_jump_mgdl: float = 55.0) -> np.ndarray:
+def _causal_sanitize_cgm_12(raw_g: Sequence[float] | np.ndarray, max_step_jump_mgdl: float = 55.0) -> np.ndarray:
     """Firmware-exact causal LOCF & single-step slew guard for a 12-step CGM window."""
     out = np.empty(12, dtype=np.float64)
     last_val = 120.0
@@ -207,6 +207,79 @@ class SimulatorV2PredictorBridge:
         self.fault_updates_quarantined: int = 0
         self.last_diagnostics: Dict[str, Any] = {}
         self.diagnostics_log: List[Dict[str, Any]] = []
+
+    def get_state(self) -> Dict[str, Any]:
+        """Serialize complete streaming PK/PD, TDD, and online quarantine state (`H-1` snapshot parity)."""
+        return {
+            "tick_count": int(self._tick_count),
+            "ins_x1": float(self._ins_x1),
+            "ins_x2": float(self._ins_x2),
+            "carb_x1": float(self._carb_x1),
+            "carb_x2": float(self._carb_x2),
+            "exo_ring": [arr.tolist() for arr in self._exo_ring],
+            "substep_elapsed_min": float(self._substep_elapsed_min),
+            "substep_last_knot_min": float(self._substep_last_knot_min),
+            "substep_hist": [(float(t), arr.tolist()) for t, arr in self._substep_hist],
+            "tdd_s2": self._tdd_s2.tolist(),
+            "w_cur": self._w_cur.tolist(),
+            "b_cur": self._b_cur.tolist(),
+            "cqr_lo": self._cqr_lo.tolist(),
+            "cqr_hi": self._cqr_hi.tolist(),
+            "pending": [
+                [
+                    (int(tt), f24.tolist(), float(go), float(lo), float(hi), float(gt))
+                    for (tt, f24, go, lo, hi, gt) in dq
+                ]
+                for dq in self._pending
+            ],
+            "updates_applied": int(self.updates_applied),
+            "fault_updates_quarantined": int(self.fault_updates_quarantined),
+            "last_diagnostics": dict(self.last_diagnostics),
+        }
+
+    def set_state(self, state: Dict[str, Any]) -> None:
+        """Restore complete streaming state from a `get_state()` snapshot."""
+        if not state:
+            return
+        self._tick_count = int(state.get("tick_count", self._tick_count))
+        self._ins_x1 = float(state.get("ins_x1", self._ins_x1))
+        self._ins_x2 = float(state.get("ins_x2", self._ins_x2))
+        self._carb_x1 = float(state.get("carb_x1", self._carb_x1))
+        self._carb_x2 = float(state.get("carb_x2", self._carb_x2))
+        if "exo_ring" in state:
+            self._exo_ring = deque(
+                (np.asarray(item, dtype=np.float64) for item in state["exo_ring"]),
+                maxlen=12,
+            )
+        self._substep_elapsed_min = float(state.get("substep_elapsed_min", self._substep_elapsed_min))
+        self._substep_last_knot_min = float(state.get("substep_last_knot_min", self._substep_last_knot_min))
+        if "substep_hist" in state:
+            self._substep_hist = [
+                (float(t), np.asarray(arr, dtype=np.float64))
+                for t, arr in state["substep_hist"]
+            ]
+        if "tdd_s2" in state:
+            self._tdd_s2 = np.asarray(state["tdd_s2"], dtype=np.float64).copy()
+        if "w_cur" in state:
+            self._w_cur = np.asarray(state["w_cur"], dtype=np.float64).copy()
+        if "b_cur" in state:
+            self._b_cur = np.asarray(state["b_cur"], dtype=np.float64).copy()
+        if "cqr_lo" in state:
+            self._cqr_lo = np.asarray(state["cqr_lo"], dtype=np.float64).copy()
+        if "cqr_hi" in state:
+            self._cqr_hi = np.asarray(state["cqr_hi"], dtype=np.float64).copy()
+        if "pending" in state:
+            self._pending = [
+                deque(
+                    (int(tt), np.asarray(f24, dtype=np.float64), float(go), float(lo), float(hi), float(gt))
+                    for (tt, f24, go, lo, hi, gt) in q_list
+                )
+                for q_list in state["pending"]
+            ]
+        self.updates_applied = int(state.get("updates_applied", self.updates_applied))
+        self.fault_updates_quarantined = int(state.get("fault_updates_quarantined", self.fault_updates_quarantined))
+        if "last_diagnostics" in state and isinstance(state["last_diagnostics"], dict):
+            self.last_diagnostics = dict(state["last_diagnostics"])
 
     def _advance_exo_from_iob_cob(self, iob_u: float, cob_g: float, minute_of_day: float) -> np.ndarray:
         dt = 5.0  # Fixed 5-minute physical reference cadence matching frozen OhioT1DM Mini-TCN features

@@ -44,11 +44,28 @@
     "id": "t1d_uom",
     "name": "T1D-UOM Longitudinal Multimodal Dataset",
     "source": "University of Manchester / Zenodo",
-    "access": "manual",
-    "license": "Open dataset on Zenodo (see record terms)",
+    "access": "public-download",
+    "license": "CC BY 4.0",
     "description": "Twelve-week multimodal dataset from 17 people with type 1 diabetes, including CGM, basal and bolus insulin, meal macronutrients, physical activity, and sleep.",
     "landing_page": "https://doi.org/10.5281/zenodo.15806142",
+    "download_urls": [
+      "https://zenodo.org/api/records/15806142/files/ManchesterCSCoordinatedDiabetesStudy-V1.0.3.zip/content"
+    ],
+    "sha256": "ceb8f69025e44a21ad93f7ef559735e27c6d4acd14f88b3edfbc2519e33a41ca",
     "doi": "10.5281/zenodo.15806142",
+    "modalities": [
+      "CGM",
+      "basal and bolus insulin",
+      "meal macronutrients",
+      "physical activity",
+      "sleep"
+    ],
+    "ai_tasks": [
+      "multimodal glucose forecasting",
+      "exercise-aware glucose forecasting",
+      "external validation"
+    ],
+    "iints_status": "verified_adapter_available",
     "citation": {
       "text": "Alsuhaymi A, Bilal A, Gasca Garcia D, Kongdee R, Lubasinski N, Thabit H, Nutter PW, Harper S. A Longitudinal Multimodal Dataset of Type 1 Diabetes. Scientific Data. 2025;12:1379. doi:10.1038/s41597-025-05695-1. Zenodo record accessed 2026-04-30 via https://doi.org/10.5281/zenodo.15806142",
       "bibtex": "@article{alsuhaymi2025t1duom, title={A Longitudinal Multimodal Dataset of Type 1 Diabetes}, author={Alsuhaymi, Ashwaq and Bilal, Ahmad and Gasca Garcia, Daniel and Kongdee, Rujiravee and Lubasinski, Nicole and Thabit, Hood and Nutter, Paul W. and Harper, Simon}, journal={Scientific Data}, volume={12}, pages={1379}, year={2025}, doi={10.1038/s41597-025-05695-1}}"
@@ -79,8 +96,19 @@
     "download_urls": [
       "https://live-jchrpublicdatasets.s3.amazonaws.com/Diabetes/Public%20Datasets/AIDET1D_Public_Dataset.zip"
     ],
-    "sha256": null,
-    "sha256_note": "Checksum not published by source; SHA256SUMS.txt will be generated after download.",
+    "sha256": "94183ce689f0c1cb55493b71a874aa357cbaafce65df2cba64c49aed6c513af4",
+    "sha256_note": "Verified SHA-256 of official Jaeb Center AIDET1D_Public_Dataset.zip (276,153,868 bytes).",
+    "modalities": [
+      "CGM",
+      "sensor wear transmitter time",
+      "elderly AID clinical trial"
+    ],
+    "ai_tasks": [
+      "elderly glucose forecasting",
+      "sensor aging analysis",
+      "closed-loop benchmark validation"
+    ],
+    "iints_status": "verified_adapter_available",
     "citation": {
       "text": "Jaeb Center for Health Research. Automated Insulin Delivery in Elderly with Type 1 Diabetes (AIDE T1D) Public Dataset. Public Study Websites. Accessed 2026-02-16. https://public.jaeb.org/datasets/",
       "bibtex": "@misc{jaeb_aide_t1d, title={Automated Insulin Delivery in Elderly with Type 1 Diabetes (AIDE T1D) Public Dataset}, author={Jaeb Center for Health Research}, howpublished={Public Study Websites}, note={Accessed 2026-02-16}, url={https://public.jaeb.org/datasets/}}"
@@ -92,16 +120,29 @@
     "source": "Jaeb Center for Health Research",
     "access": "public-download",
     "license": "Public dataset (see Jaeb public datasets page)",
-    "description": "Pediatric Artificial Pancreas (PEDAP) public dataset (Release 5).",
+    "description": "Pediatric Artificial Pancreas (PEDAP) public dataset (Release 5): randomized controlled trial of Control-IQ in children aged 2 to <6 years with type 1 diabetes.",
     "landing_page": "https://public.jaeb.org/datasets/",
     "download_urls": [
       "https://live-jchrpublicdatasets.s3.amazonaws.com/Diabetes/Public%20Datasets/PEDAP%20Public%20Dataset%20-%20Release%205%20-%202025-05-12.zip"
     ],
-    "sha256": null,
-    "sha256_note": "Checksum not published by source; SHA256SUMS.txt will be generated after download.",
+    "sha256": "4df765dbbbecbcda233a09b772c898833d80cdfccb18574d51ccc7b73345b411",
+    "sha256_note": "Verified SHA-256 of official Jaeb Center PEDAP Public Dataset - Release 5 - 2025-05-12.zip (143,879,514 bytes).",
+    "modalities": [
+      "CGM",
+      "insulin pump",
+      "carbohydrates",
+      "closed-loop Control-IQ",
+      "pediatric ages 2-5"
+    ],
+    "ai_tasks": [
+      "pediatric glucose forecasting",
+      "closed-loop benchmark validation",
+      "external safety stress tests"
+    ],
+    "iints_status": "verified_adapter_available",
     "citation": {
-      "text": "Jaeb Center for Health Research. Pediatric Artificial Pancreas (PEDAP) Public Dataset, Release 5. Public Study Websites. Accessed 2026-02-16. https://public.jaeb.org/datasets/",
-      "bibtex": "@misc{jaeb_pedap_2025, title={Pediatric Artificial Pancreas (PEDAP) Public Dataset, Release 5}, author={Jaeb Center for Health Research}, howpublished={Public Study Websites}, note={Accessed 2026-02-16}, url={https://public.jaeb.org/datasets/}}"
+      "text": "Wadwa RP, Reed ZW, Buckingham BA, et al.; PEDAP Trial Study Group. Trial of Hybrid Closed-Loop Control in Young Children with Type 1 Diabetes. N Engl J Med. 2023;388(11):991-1001. Jaeb Center Public Dataset Release 5 (2025-05-12). https://public.jaeb.org/datasets/",
+      "bibtex": "@article{wadwa2023pedap, title={Trial of Hybrid Closed-Loop Control in Young Children with Type 1 Diabetes}, author={Wadwa, R. Paul and Reed, Zoe W. and Buckingham, Bruce A. and DeBoer, Mark D. and Ekhlaspour, Laya and Forlenza, Gregory P. and Schoelwer, Melissa and Lum, John and Kollman, Craig and Beck, Roy W. and Breton, Marc D.}, journal={New England Journal of Medicine}, volume={388}, number={11}, pages={991--1001}, year={2023}, doi={10.1056/NEJMoa2210834}}"
     }
   },
   {
@@ -300,8 +341,8 @@
     "download_urls": [
       "https://live-jchrpublicdatasets.s3.amazonaws.com/Diabetes/Public%20Datasets/DCLP3%20Public%20Dataset%20-%20Release%203%20-%202022-08-04.zip"
     ],
-    "sha256": null,
-    "sha256_note": "Source page does not publish a pinned SHA-256; fetch with --no-verify only after recording local provenance.",
+    "sha256": "6dbe8580fe38612622f0ebf5da58fed04b4ed556d1e06bf3a67813791222f5dc",
+    "sha256_note": "Verified SHA-256 of official Jaeb Center DCLP3 Public Dataset - Release 3 - 2022-08-04.zip (195,304,936 bytes).",
     "modalities": [
       "CGM",
       "insulin pump",
@@ -336,8 +377,8 @@
     "download_urls": [
       "https://live-jchrpublicdatasets.s3.amazonaws.com/Diabetes/Public%20Datasets/Loop%20study%20public%20dataset%202023-01-31.zip"
     ],
-    "sha256": null,
-    "sha256_note": "Source page does not publish a pinned SHA-256; fetch with --no-verify only after recording local provenance.",
+    "sha256": "d63ab91c14d74034a262353a7a82587f65c914849fcac7f6239719f5c69bf4c6",
+    "sha256_note": "Verified SHA-256 of official Jaeb Center Loop study public dataset 2023-01-31.zip (1,626,077,053 bytes).",
     "modalities": [
       "CGM",
       "insulin pump",
@@ -423,6 +464,142 @@
     "citation": {
       "text": "Prioleau T, Lu B, Cui Y. Glucose-ML: A collection of longitudinal diabetes datasets for development of robust AI solutions. arXiv:2507.14077, 2025.",
       "bibtex": "@misc{prioleau2025glucoseml, title={Glucose-ML: A collection of longitudinal diabetes datasets for development of robust AI solutions}, author={Prioleau, Temiloluwa and Lu, Baiying and Cui, Yanjun}, year={2025}, eprint={2507.14077}, archivePrefix={arXiv}, primaryClass={cs.AI}, doi={10.48550/arXiv.2507.14077}}"
+    }
+  },
+  {
+    "id": "mtos_t1d",
+    "name": "Meal Time Observational Study: Type 1 Diabetes Dataset (MTOS-T1D)",
+    "source": "Zenodo",
+    "access": "public-download",
+    "license": "CC BY 4.0",
+    "description": "Deidentified 5-minute time-series dataset from 28 individuals with type 1 diabetes including CGM, delivered and scheduled basal insulin, bolus insulin, carbohydrate logs with retroactive edit timestamps, steps, heart rate, calories burned, workouts, ISF, CR, and TDD.",
+    "landing_page": "https://doi.org/10.5281/zenodo.23327312",
+    "download_urls": [
+      "https://zenodo.org/api/records/23327312/files/meal_time_observational_study_data_deidentified.parquet/content"
+    ],
+    "sha256": "87d752ffd10949dd1dbc409a37cf9b05acb5eaddb642541cb166cec8606b120a",
+    "doi": "10.5281/zenodo.23327312",
+    "modalities": [
+      "CGM",
+      "basal and bolus insulin",
+      "carbohydrates",
+      "heart rate/activity",
+      "exercise sessions",
+      "pump settings"
+    ],
+    "ai_tasks": [
+      "multimodal glucose forecasting",
+      "exercise-aware glucose forecasting",
+      "external validation"
+    ],
+    "iints_status": "verified_adapter_available",
+    "citation": {
+      "text": "Meal Time Observational Study: Type 1 Diabetes Dataset. Zenodo, 2025. doi:10.5281/zenodo.23327312",
+      "bibtex": "@dataset{mtos_t1d_2025, title={Meal Time Observational Study: Type 1 Diabetes Dataset}, year={2025}, publisher={Zenodo}, doi={10.5281/zenodo.23327312}}"
+    }
+  },
+  {
+    "id": "shanghai_t1dm",
+    "name": "ShanghaiT1DM Clinical Dataset",
+    "source": "Shanghai Jiao Tong University / Figshare",
+    "access": "manual",
+    "license": "CC BY 4.0",
+    "description": "Sixteen hospital monitoring streams across 12 East Asian adults with type 1 diabetes, including 15-minute FreeStyle Libre CGM, capillary fingerstick CBG, CSII/MDI/IV insulin, and weighed dietary logs.",
+    "landing_page": "https://doi.org/10.6084/m9.figshare.21600933.v5",
+    "doi": "10.1038/s41597-023-01940-7",
+    "modalities": [
+      "CGM",
+      "capillary fingerstick CBG",
+      "CSII and MDI insulin",
+      "weighed food intake"
+    ],
+    "ai_tasks": [
+      "glucose forecasting",
+      "external validation",
+      "cross-population generalization"
+    ],
+    "iints_status": "verified_adapter_available",
+    "citation": {
+      "text": "Zhao Q, Zhu J, Shen X, et al. Chinese diabetes datasets for data-driven machine learning. Scientific Data. 2023;10:35. doi:10.1038/s41597-023-01940-7",
+      "bibtex": "@article{zhao2023shanghait1dm, title={Chinese diabetes datasets for data-driven machine learning}, author={Zhao, Qian and Zhu, Jinli and Shen, Xiaolin and Lin, Chao and Zhang, Yiming and Liang, Yuxiang and Cao, Baige and Li, Jiarui and Liu, Xinyu and Rao, Weihua and Wang, Chen and Li, Huating}, journal={Scientific Data}, volume={10}, pages={35}, year={2023}, doi={10.1038/s41597-023-01940-7}}"
+    }
+  },
+  {
+    "id": "t1gduja",
+    "name": "T1GDUJA Longitudinal T1D Glucose Dataset",
+    "source": "University of Jaen / Zenodo",
+    "access": "public-download",
+    "license": "CC BY 4.0",
+    "description": "Multi-month continuous glucose monitoring trace (>41,000 samples) from an individual with type 1 diabetes mellitus.",
+    "landing_page": "https://doi.org/10.5281/zenodo.11284018",
+    "download_urls": [
+      "https://zenodo.org/api/records/11284018/files/glucose_data.csv/content"
+    ],
+    "sha256": "c428d39fd4816eaa1a2d379b6ad9e168f5116ab21e31aca3d66985c0c102ccdb",
+    "doi": "10.5281/zenodo.11284018",
+    "modalities": [
+      "CGM"
+    ],
+    "ai_tasks": [
+      "univariate glucose forecasting",
+      "longitudinal drift analysis"
+    ],
+    "iints_status": "catalogued_downloadable",
+    "citation": {
+      "text": "T1GDUJA: Glucose dataset of a patient with type 1 diabetes mellitus. Zenodo, 2024. doi:10.5281/zenodo.11284018",
+      "bibtex": "@dataset{t1gduja_2024, title={T1GDUJA: Glucose dataset of a patient with type 1 diabetes mellitus}, year={2024}, publisher={Zenodo}, doi={10.5281/zenodo.11284018}}"
+    }
+  },
+  {
+    "id": "diadata",
+    "name": "DiaData Multi-Modal Type 1 Diabetes Dataset",
+    "source": "Zenodo",
+    "access": "manual",
+    "license": "CC BY-NC 4.0 (non-commercial research only)",
+    "description": "Multi-modal time-series dataset for type 1 diabetes research with demographics, HbA1c values, screening logs, and high-frequency heart-rate physiology.",
+    "landing_page": "https://doi.org/10.5281/zenodo.17285631",
+    "doi": "10.5281/zenodo.17285631",
+    "modalities": [
+      "heart rate/activity",
+      "HbA1c",
+      "demographics"
+    ],
+    "ai_tasks": [
+      "multimodal wearable research",
+      "non-commercial academic validation"
+    ],
+    "iints_status": "catalogued_noncommercial_research",
+    "citation": {
+      "text": "DiaData: A Multi-Modal, Integrated Time-Series Dataset for Type 1 Diabetes Research. Zenodo, 2025. doi:10.5281/zenodo.17285631",
+      "bibtex": "@dataset{diadata_2025, title={DiaData: A Multi-Modal, Integrated Time-Series Dataset for Type 1 Diabetes Research}, year={2025}, publisher={Zenodo}, doi={10.5281/zenodo.17285631}}"
+    }
+  },
+  {
+    "id": "d1namo_diabetes_subset",
+    "name": "D1NAMO Open T1D Subset (Glucose, Insulin, Food)",
+    "source": "AISLab HES-SO / Zenodo",
+    "access": "public-download",
+    "license": "CC BY-SA 4.0",
+    "description": "Lightweight 251 MB open diabetes subset of D1NAMO containing CGM glucose, fast/slow insulin, and food annotations for 9 free-living people with type 1 diabetes.",
+    "landing_page": "https://doi.org/10.5281/zenodo.5651217",
+    "download_urls": [
+      "https://zenodo.org/api/records/5651217/files/diabetes_subset_pictures-glucose-food-insulin.zip/content"
+    ],
+    "sha256": "89db2ac2dc915929514bae3eae06dcff3e3870d21b5ff4531f80d09eadb7101d",
+    "doi": "10.5281/zenodo.5651217",
+    "modalities": [
+      "CGM",
+      "fast and slow insulin",
+      "food logs"
+    ],
+    "ai_tasks": [
+      "glucose forecasting",
+      "external validation"
+    ],
+    "iints_status": "verified_checksum_pinned",
+    "citation": {
+      "text": "Dubosson F, Ranvier J-E, Bromuri S, Calbimonte J-P, Ruiz J, Schumacher M. The open D1NAMO dataset: A multi-modal dataset for research on non-invasive type 1 diabetes management (diabetes subset). Zenodo, 2021. doi:10.5281/zenodo.5651217",
+      "bibtex": "@dataset{dubosson2021d1namosubset, title={The open D1NAMO dataset (diabetes subset)}, author={Dubosson, Fabien and Ranvier, Jean-Eudes and Bromuri, Stefano and Calbimonte, Jean-Paul and Ruiz, Juan and Schumacher, Michael}, year={2021}, publisher={Zenodo}, doi={10.5281/zenodo.5651217}}"
     }
   }
 ]

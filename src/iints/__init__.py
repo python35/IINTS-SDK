@@ -89,6 +89,14 @@ from .live_patient import (
     write_edge_update_script,
 )
 from .scenarios import ScenarioGeneratorConfig, generate_random_scenario
+from .forecasting.models.symbolic_microdynamics import (
+    ANiveauCGM25Predictor,
+    PhysioSafePredictiveShieldQ18,
+    PredictiveSafetyShieldQ18,
+    Symbolic11pPredictor,
+    SymbolicContext133pPredictor,
+    SymbolicSparse61pPredictor,
+)
 
 
 def run_simulation(*args: Any, **kwargs: Any) -> Any:
@@ -345,4 +353,11 @@ __all__ = [
     "PatientResult",
     # Bergman model
     "BergmanPatientModel",
+    # Symbolic CGM Microdynamics & Multi-Scale Causal Forecasters
+    "Symbolic11pPredictor",
+    "SymbolicSparse61pPredictor",
+    "SymbolicContext133pPredictor",
+    "ANiveauCGM25Predictor",
+    "PredictiveSafetyShieldQ18",
+    "PhysioSafePredictiveShieldQ18",
 ]

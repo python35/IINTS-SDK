@@ -6,11 +6,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "tools" / "install" / "install_omarchy.sh"
+INSTALLER_REL = INSTALLER.relative_to(ROOT).as_posix()
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(INSTALLER), *args],
+        ["bash", INSTALLER_REL, *args],
         cwd=ROOT,
         check=False,
         capture_output=True,
@@ -20,7 +21,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
 
 def test_omarchy_installer_has_valid_bash_syntax() -> None:
     result = subprocess.run(
-        ["bash", "-n", str(INSTALLER)],
+        ["bash", "-n", INSTALLER_REL],
         cwd=ROOT,
         check=False,
         capture_output=True,

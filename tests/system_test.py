@@ -1,5 +1,6 @@
 import sys
 import os
+import tempfile
 import pandas as pd
 from pathlib import Path
 from rich.console import Console
@@ -38,23 +39,21 @@ def test_data_parsing():
 20,140,0,0
 25,145,0,0
 """
-    dummy_csv_path = Path("/tmp/dummy_patient_data.csv")
-    with open(dummy_csv_path, "w") as f:
-        f.write(dummy_csv_content)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        dummy_csv_path = Path(tmp_dir) / "dummy_patient_data.csv"
+        dummy_csv_path.write_text(dummy_csv_content, encoding="utf-8")
 
-    parser = UniversalParser()
-    result = parser.parse(str(dummy_csv_path))
-    
-    if not result.success:
-        raise Exception(f"Failed to parse dummy CSV: {result.errors}")
-    if result.data_pack.data.empty:
-        raise Exception("Parsed data is empty.")
-    if 'glucose' not in result.data_pack.data.columns:
-        raise Exception("Glucose column not found in parsed data.")
-    if result.data_pack.confidence_score < 0.8:
-        raise Exception(f"Low confidence score for parsed data: {result.data_pack.confidence_score}")
-    
-    os.remove(dummy_csv_path) # Clean up
+        parser = UniversalParser()
+        result = parser.parse(str(dummy_csv_path))
+
+        if not result.success:
+            raise Exception(f"Failed to parse dummy CSV: {result.errors}")
+        if result.data_pack.data.empty:
+            raise Exception("Parsed data is empty.")
+        if 'glucose' not in result.data_pack.data.columns:
+            raise Exception("Glucose column not found in parsed data.")
+        if result.data_pack.confidence_score < 0.8:
+            raise Exception(f"Low confidence score for parsed data: {result.data_pack.confidence_score}")
 
 def test_algorithm_simulation():
     from iints.core.simulator import Simulator
@@ -126,54 +125,48 @@ def test_report_generation():
 20,140,0,0
 25,145,0,0
 """
-    dummy_csv_path = Path("/tmp/dummy_report_data.csv")
-    with open(dummy_csv_path, "w") as f:
-        f.write(dummy_csv_content)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        dummy_csv_path = Path(tmp_dir) / "dummy_report_data.csv"
+        dummy_csv_path.write_text(dummy_csv_content, encoding="utf-8")
 
-    parser = UniversalParser()
-    parse_result = parser.parse(str(dummy_csv_path))
-    patient_data = parse_result.data_pack.data
-    os.remove(dummy_csv_path) # Clean up
+        parser = UniversalParser()
+        parse_result = parser.parse(str(dummy_csv_path))
+        patient_data = parse_result.data_pack.data
 
-    mock_results = {
-        'patient_id': 'system_test_patient',
-        'original_performance': ClinicalMetricsResult(
-            tir_70_180=60.0, tir_70_140=40.0, tir_70_110=20.0,
-            tir_below_70=5.0, tir_below_54=1.0, tir_above_180=35.0,
-            tir_above_250=10.0, cv=35.0, sd=50.0, gmi=7.0,
-            mean_glucose=150.0, median_glucose=140.0, hi=0.5,
-            lbgi=2.0, hbgi=8.0, readings_per_day=288.0, data_coverage=100.0
-        ).to_dict(),
-        'algorithm_results': {
-            'pid': ClinicalMetricsResult(
-                tir_70_180=75.0, tir_70_140=55.0, tir_70_110=30.0,
-                tir_below_70=3.0, tir_below_54=0.5, tir_above_180=22.0,
-                tir_above_250=5.0, cv=28.0, sd=40.0, gmi=6.5,
-                mean_glucose=130.0, median_glucose=125.0, hi=0.3,
-                lbgi=1.0, hbgi=5.0, readings_per_day=288.0, data_coverage=100.0
-            ).to_dict()
+        mock_results = {
+            'patient_id': 'system_test_patient',
+            'original_performance': ClinicalMetricsResult(
+                tir_70_180=60.0, tir_70_140=40.0, tir_70_110=20.0,
+                tir_below_70=5.0, tir_below_54=1.0, tir_above_180=35.0,
+                tir_above_250=10.0, cv=35.0, sd=50.0, gmi=7.0,
+                mean_glucose=150.0, median_glucose=140.0, hi=0.5,
+                lbgi=2.0, hbgi=8.0, readings_per_day=288.0, data_coverage=100.0
+            ).to_dict(),
+            'algorithm_results': {
+                'pid': ClinicalMetricsResult(
+                    tir_70_180=75.0, tir_70_140=55.0, tir_70_110=30.0,
+                    tir_below_70=3.0, tir_below_54=0.5, tir_above_180=22.0,
+                    tir_above_250=5.0, cv=28.0, sd=40.0, gmi=6.5,
+                    mean_glucose=130.0, median_glucose=125.0, hi=0.3,
+                    lbgi=1.0, hbgi=5.0, readings_per_day=288.0, data_coverage=100.0
+                ).to_dict()
+            }
         }
-    }
-    
-    # Create a dummy directory for report output
-    report_output_dir = Path("/tmp/system_test_reports")
-    report_output_dir.mkdir(parents=True, exist_ok=True)
-    
-    generator = ClinicalReportGenerator()
-    report_path = generator.generate_report(
-        patient_id=mock_results['patient_id'],
-        results=mock_results, # Pass mock_results as 'results'
-        patient_data=patient_data
-    )
 
-    if not Path(report_path).exists():
-        raise Exception(f"Report file not created: {report_path}")
-    if not str(report_path).endswith(".pdf"):
-        raise Exception(f"Report file is not a PDF: {report_path}")
-    
-    # Clean up
-    os.remove(report_path)
-    report_output_dir.rmdir()
+        generator = ClinicalReportGenerator()
+        report_path = generator.generate_report(
+            patient_id=mock_results['patient_id'],
+            results=mock_results,
+            patient_data=patient_data
+        )
+        try:
+            if not Path(report_path).exists():
+                raise Exception(f"Report file not created: {report_path}")
+            if not str(report_path).endswith(".pdf"):
+                raise Exception(f"Report file is not a PDF: {report_path}")
+        finally:
+            if Path(report_path).exists():
+                os.remove(report_path)
 
 
 def test_visualization_generation():
@@ -192,17 +185,16 @@ def test_visualization_generation():
     })
 
     cockpit = ClinicalCockpit()
-    
-    viz_output_path = Path("/tmp/system_test_viz.png")
-    fig = cockpit.visualize_results(
-        simulation_data=simulation_data,
-        save_path=str(viz_output_path)
-    )
 
-    if not viz_output_path.exists():
-        raise Exception(f"Visualization file not created: {viz_output_path}")
-    
-    os.remove(viz_output_path) # Clean up
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        viz_output_path = Path(tmp_dir) / "system_test_viz.png"
+        cockpit.visualize_results(
+            simulation_data=simulation_data,
+            save_path=str(viz_output_path)
+        )
+
+        if not viz_output_path.exists():
+            raise Exception(f"Visualization file not created: {viz_output_path}")
 
 def test_terminal_app_initialization():
     terminal_app_path = Path(__file__).parent.parent / "bin" / "main.py"

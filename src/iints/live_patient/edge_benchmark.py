@@ -41,10 +41,13 @@ def _max_rss_mb() -> float:
     except ImportError:
         pass
     else:
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        if platform.system() == "Darwin":
-            return float(usage) / (1024 * 1024)
-        return float(usage) / 1024.0
+        getrusage_fn = getattr(resource, "getrusage", None)
+        rusage_self = getattr(resource, "RUSAGE_SELF", 0)
+        if callable(getrusage_fn):
+            usage = getrusage_fn(rusage_self).ru_maxrss
+            if platform.system() == "Darwin":
+                return float(usage) / (1024 * 1024)
+            return float(usage) / 1024.0
 
     try:
         import psutil  # optional; present in some research environments

@@ -9,6 +9,7 @@ import re
 import sys
 import csv
 
+import numpy as np
 import pandas as pd
 
 from iints.data.ingestor import DataIngestor
@@ -177,6 +178,62 @@ def _classify_carelink_section(banner_line: str, delimiter: str) -> str:
     return "pump"
 
 
+def _reconstruct_monotone_section_timestamps(
+    sec_df: pd.DataFrame,
+    clock_shifts: List[tuple[pd.Timestamp, float]],
+) -> pd.DataFrame:
+    """Reconstruct strictly monotone physical timestamps across DST / `New Device Time` rollbacks.
+
+    Medtronic CareLink exports write rows within each section in hardware `Index` order
+    (descending `Index` from newest `0` to oldest `N` in real exports, or ascending in
+    synthetic fixtures). Sorting naively on wall-clock `timestamp_dt` across a winter-time
+    (DST) rollback (`-3,539 s`) braids two physical hours into an artificial sawtooth.
+    """
+    if sec_df.empty or len(sec_df) < 2:
+        out = sec_df.copy()
+        out["wall_timestamp_dt"] = out["timestamp_dt"]
+        return out
+
+    work = sec_df.copy()
+    work["wall_timestamp_dt"] = work["timestamp_dt"]
+    work["_file_pos"] = np.arange(len(work), dtype=np.int64)
+    idx_num = _parse_decimal_series(work.get("Index", pd.Series(dtype="string")))
+
+    if idx_num.notna().sum() >= 2 and idx_num.nunique(dropna=True) >= 2:
+        work["_idx_num"] = idx_num
+        asc = work.sort_values(["_idx_num", "_file_pos"], ascending=[True, True])
+        desc = work.sort_values(["_idx_num", "_file_pos"], ascending=[False, True])
+        asc_pos = int((asc["wall_timestamp_dt"].diff().dt.total_seconds().dropna() > 0).sum())
+        desc_pos = int((desc["wall_timestamp_dt"].diff().dt.total_seconds().dropna() > 0).sum())
+        ordered = desc.reset_index(drop=True) if desc_pos > asc_pos else asc.reset_index(drop=True)
+    else:
+        ordered = work.reset_index(drop=True)
+
+    wall_dt_s = ordered["wall_timestamp_dt"].diff().dt.total_seconds().fillna(300.0).to_numpy(dtype=float)
+    # Only treat negative jumps inside a genuine forward hardware stream (majority non-negative diffs) as rollbacks
+    non_neg_frac = float(np.mean(wall_dt_s[1:] >= -1.0)) if len(wall_dt_s) > 1 else 1.0
+    neg_jumps = np.where((wall_dt_s < -60.0) & (wall_dt_s > -14400.0))[0] if non_neg_frac >= 0.65 else np.array([], dtype=int)
+
+    if len(neg_jumps) > 0:
+        offset_sec = np.zeros(len(ordered), dtype=float)
+        nominal_step_s = float(np.median(wall_dt_s[(wall_dt_s > 0.0) & (wall_dt_s <= 900.0)])) if np.any((wall_dt_s > 0.0) & (wall_dt_s <= 900.0)) else 300.0
+        for j_idx in neg_jumps:
+            obs_jump = float(wall_dt_s[j_idx])
+            matched_shift: Optional[float] = None
+            cur_wall = ordered["wall_timestamp_dt"].iloc[j_idx]
+            for old_ts, shift_s in clock_shifts:
+                if abs((obs_jump - shift_s) - nominal_step_s) <= 120.0 and abs((cur_wall - old_ts).total_seconds()) <= 10800.0:
+                    matched_shift = shift_s
+                    break
+            if matched_shift is None:
+                matched_shift = obs_jump - nominal_step_s
+            offset_sec[:j_idx] += matched_shift
+        ordered["timestamp_dt"] = ordered["wall_timestamp_dt"] + pd.to_timedelta(offset_sec, unit="s")
+
+    drop_cols = [c for c in ("_file_pos", "_idx_num") if c in ordered.columns]
+    return ordered.drop(columns=drop_cols)
+
+
 def _read_carelink_event_frame(path: Union[str, Path]) -> tuple[pd.DataFrame, Dict[str, Any]]:
     file_path = Path(path)
     lines = file_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
@@ -187,27 +244,33 @@ def _read_carelink_event_frame(path: Union[str, Path]) -> tuple[pd.DataFrame, Di
     # so daily aggregated totals are never mixed with 5-minute pump/sensor events.
     header_prefix = f"Index{delimiter}Date{delimiter}Time{delimiter}"
     section_blocks: List[tuple[str, List[str]]] = []
+    seen_blocks: set[tuple[str, tuple[str, ...]]] = set()
     current_section = "pump"
     active_lines: Optional[List[str]] = None
+
+    def _commit_block(sec_name: str, blk_lines: Optional[List[str]]) -> None:
+        if blk_lines is None or len(blk_lines) <= 1:
+            return
+        sig = (sec_name, tuple(blk_lines))
+        if sig not in seen_blocks:
+            seen_blocks.add(sig)
+            section_blocks.append((sec_name, blk_lines))
 
     for line in lines:
         stripped = line.lstrip("\ufeff")
         if stripped.startswith("-------"):
-            if active_lines is not None and len(active_lines) > 1:
-                section_blocks.append((current_section, active_lines))
-                active_lines = None
+            _commit_block(current_section, active_lines)
+            active_lines = None
             current_section = _classify_carelink_section(stripped, delimiter)
             continue
         if stripped.startswith(header_prefix):
-            if active_lines is not None and len(active_lines) > 1:
-                section_blocks.append((current_section, active_lines))
+            _commit_block(current_section, active_lines)
             active_lines = [stripped]
             continue
         if active_lines is not None and stripped.strip():
             active_lines.append(stripped)
 
-    if active_lines is not None and len(active_lines) > 1:
-        section_blocks.append((current_section, active_lines))
+    _commit_block(current_section, active_lines)
 
     if not section_blocks:
         raise ValueError("CareLink export contains no event rows after the header.")
@@ -228,6 +291,10 @@ def _read_carelink_event_frame(path: Union[str, Path]) -> tuple[pd.DataFrame, Di
         if column != "carelink_section":
             df[column] = df[column].astype("string").str.strip()
 
+    # Deduplicate repeated multi-section CareLink dumps (even if hardware `Index` differs across pasted blocks)
+    dedup_cols = [c for c in df.columns if c != "Index"]
+    df = df.drop_duplicates(subset=dedup_cols, keep="first").reset_index(drop=True)
+
     if {"Date", "Time"} - set(df.columns):
         raise ValueError("CareLink export is missing the expected Date/Time columns.")
 
@@ -235,7 +302,26 @@ def _read_carelink_event_frame(path: Union[str, Path]) -> tuple[pd.DataFrame, Di
     dt = _parse_carelink_timestamps(df["Date"], df["Time"])
     df = df[dt.notna()].copy()
     df["timestamp_dt"] = dt[dt.notna()]
-    df = df.sort_values("timestamp_dt").reset_index(drop=True)
+
+    # Extract explicit `New Device Time` clock shifts from Pump rows for DST disambiguation
+    clock_shifts: List[tuple[pd.Timestamp, float]] = []
+    if "New Device Time" in df.columns:
+        ndt_raw = df["New Device Time"].fillna("")
+        ndt_mask = ndt_raw.str.len() > 0
+        if ndt_mask.any():
+            for _, prow in df.loc[ndt_mask].iterrows():
+                old_ts = prow["timestamp_dt"]
+                new_parsed = pd.to_datetime(str(prow["New Device Time"]).strip(), errors="coerce")
+                if pd.notna(old_ts) and pd.notna(new_parsed):
+                    shift_s = float((new_parsed - old_ts).total_seconds())
+                    if abs(shift_s) >= 60.0:
+                        clock_shifts.append((pd.Timestamp(old_ts), shift_s))
+
+    reconstructed_parts: List[pd.DataFrame] = []
+    for _sec, sec_grp in df.groupby("carelink_section", sort=False):
+        reconstructed_parts.append(_reconstruct_monotone_section_timestamps(sec_grp, clock_shifts))
+    df = pd.concat(reconstructed_parts, ignore_index=True, sort=False)
+    df = df.sort_values("timestamp_dt", kind="mergesort").reset_index(drop=True)
     return df, metadata
 
 
@@ -246,6 +332,7 @@ def _attach_events_to_glucose_timeline(
     value_column: str,
     output_column: str,
     tolerance_minutes: float,
+    causal_forward_only: bool = False,
 ) -> pd.DataFrame:
     if event_df.empty:
         glucose_df[output_column] = glucose_df.get(output_column, 0.0)
@@ -262,7 +349,17 @@ def _attach_events_to_glucose_timeline(
         if pd.isna(amount):
             continue
 
-        insert_at = int(glucose_df["timestamp_dt"].searchsorted(event_time))
+        insert_at = int(glucose_df["timestamp_dt"].searchsorted(event_time, side="left"))
+        if causal_forward_only:
+            # Book strictly on the first sensor reading t_k >= t_event (zero backward lookahead)
+            if insert_at < len(timestamps) and (timestamps[insert_at] - event_time) <= tolerance:
+                current_value = pd.to_numeric(
+                    pd.Series([glucose_df.at[insert_at, output_column]]),
+                    errors="coerce",
+                ).fillna(0.0).iloc[0]
+                glucose_df.at[insert_at, output_column] = float(current_value) + float(amount)
+            continue
+
         candidates: List[int] = []
         if insert_at < len(timestamps):
             candidates.append(insert_at)
@@ -319,6 +416,7 @@ def import_carelink_timeline(
     event_tolerance_minutes: float = 7.5,
     fill_gaps: bool = False,
     grid_step_minutes: float = 5.0,
+    causal_only: bool = False,
 ) -> pd.DataFrame:
     """
     Import a CareLink export into an enriched glucose timeline with real datetimes.
@@ -383,7 +481,31 @@ def import_carelink_timeline(
 
     carbs_df = event_df.loc[:, ["timestamp_dt"]].copy()
     carbs_df["carbs"] = _parse_decimal_series(event_df.get("BWZ Carb Input (grams)", pd.Series(dtype="string")))
-    carbs_df = carbs_df[carbs_df["carbs"].notna() & (carbs_df["carbs"] > 0)].groupby("timestamp_dt", as_index=False).sum()
+    bwz_status = (
+        event_df.get("BWZ Status", pd.Series("", index=event_df.index, dtype="string"))
+        .astype("string")
+        .fillna("")
+        .str.strip()
+        .str.lower()
+    )
+    carbs_df["bolus_number"] = event_df.get("Bolus Number", pd.Series("", index=event_df.index, dtype="string")).astype("string").fillna("")
+    carbs_df = carbs_df[
+        carbs_df["carbs"].notna()
+        & (carbs_df["carbs"] > 0)
+        & (bwz_status != "not delivered")
+    ].copy()
+    if not carbs_df.empty:
+        carbs_df["carb_key"] = carbs_df["bolus_number"].where(
+            carbs_df["bolus_number"].str.len() > 0,
+            carbs_df["timestamp_dt"].astype(str),
+        )
+        carbs_df = (
+            carbs_df.groupby(["timestamp_dt", "carb_key"], as_index=False)["carbs"].max()
+            .groupby("timestamp_dt", as_index=False)["carbs"]
+            .sum()
+        )
+    else:
+        carbs_df = pd.DataFrame(columns=["timestamp_dt", "carbs"])
 
     all_bolus_df = event_df.loc[:, ["timestamp_dt"]].copy()
     all_bolus_df["bolus_units"] = _parse_decimal_series(
@@ -470,6 +592,7 @@ def import_carelink_timeline(
         value_column="carbs",
         output_column="carbs",
         tolerance_minutes=attach_tol,
+        causal_forward_only=causal_only,
     )
     glucose_df = _attach_events_to_glucose_timeline(
         glucose_df,
@@ -477,6 +600,7 @@ def import_carelink_timeline(
         value_column="bolus_units",
         output_column="bolus_units",
         tolerance_minutes=attach_tol,
+        causal_forward_only=causal_only,
     )
     glucose_df = _attach_events_to_glucose_timeline(
         glucose_df,
@@ -484,13 +608,14 @@ def import_carelink_timeline(
         value_column="auto_basal_units",
         output_column="auto_basal_units",
         tolerance_minutes=attach_tol,
+        causal_forward_only=causal_only,
     )
     if not bwz_iob_df.empty:
         glucose_df = pd.merge_asof(
             glucose_df,
             bwz_iob_df.sort_values("timestamp_dt"),
             on="timestamp_dt",
-            direction="nearest",
+            direction="backward" if causal_only else "nearest",
             tolerance=pd.to_timedelta(float(attach_tol), unit="m"),
         )
     else:
@@ -525,8 +650,10 @@ def import_carelink_timeline(
     auto_basal_series = glucose_df.get("auto_basal_units", pd.Series(0.0, index=glucose_df.index)).fillna(0.0)
 
     # Prefer section-separated daily Aggregated Auto Insulin rate over the programmed
-    # fallback Basal Rate (U/h) whenever Aggregated Auto Insulin Data is present.
-    if daily_auto_by_date:
+    # fallback Basal Rate (U/h) for retrospective accounting ONLY (`causal_only=False`).
+    # In causal forecasting mode (`causal_only=True`), daily 24h totals are strictly
+    # excluded because they leak future SmartGuard micro-boluses delivered later that day.
+    if daily_auto_by_date and not causal_only:
         cal_dates = timestamp_series.dt.date
         agg_daily_rate = cal_dates.map(lambda d: daily_auto_by_date.get(d, float("nan")) / 24.0)
         has_agg = agg_daily_rate.notna()
@@ -572,21 +699,24 @@ def import_carelink_csv(
     *,
     source: Optional[str] = None,
     event_tolerance_minutes: float = 7.5,
+    causal_only: bool = False,
 ) -> pd.DataFrame:
     """
     Import a Medtronic CareLink / MiniMed export into the universal IINTS schema.
 
     The CareLink export is an event log, not a simple one-row-per-reading CSV.
     This parser:
-    - skips the CareLink metadata preamble
+    - skips the CareLink metadata preamble and deduplicates multi-section dumps
+    - reconstructs monotone physical timestamps across DST clock rollbacks
     - extracts glucose values from sensor glucose and SMBG rows
-    - aligns carb and bolus events to the nearest CGM timestamp
-    - estimates basal insulin between glucose samples from the reported basal rate
+    - aligns carb and bolus events (`causal_only=True` enforces zero future lookahead)
+    - estimates basal insulin between glucose samples
     """
     enriched = import_carelink_timeline(
         path,
         source=source,
         event_tolerance_minutes=event_tolerance_minutes,
+        causal_only=causal_only,
     )
     standard = enriched[["timestamp", "glucose", "carbs", "insulin", "source"]].copy()
     standard["carbs"] = standard["carbs"].fillna(0.0)

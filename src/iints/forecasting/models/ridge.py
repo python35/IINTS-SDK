@@ -46,6 +46,10 @@ class RidgeCGMPredictor(WindowForecaster):
         self.effective_dof: float = 1.0
         self.design_condition_number: float = 1.0
         self.selection_criterion: str = "unfitted"
+        self._input_length: Optional[int] = None
+        self._n_channels: int = 1
+        self._exo_mean: Optional[np.ndarray] = None
+        self._exo_std: Optional[np.ndarray] = None
         self._conformal_state = None
 
     @staticmethod
@@ -134,8 +138,8 @@ class RidgeCGMPredictor(WindowForecaster):
 
         self._input_length = int(x_raw.shape[1])
         self._n_channels = 1 if x_raw.ndim == 2 else int(x_raw.shape[2])
-        self._exo_mean: Optional[np.ndarray] = None
-        self._exo_std: Optional[np.ndarray] = None
+        self._exo_mean = None
+        self._exo_std = None
         g_tr = x_raw[:, :, 0] if x_raw.ndim == 3 else x_raw
         self.scaler.fit(g_tr)
         z_tr = self._flatten_design(x_raw, fit_col_stats=True)
@@ -251,7 +255,8 @@ class RidgeCGMPredictor(WindowForecaster):
         inst.effective_dof = float(payload.get("effective_dof", 1.0))
         inst.design_condition_number = float(payload.get("design_condition_number", 1.0))
         inst.selection_criterion = str(payload.get("selection_criterion", "restored"))
-        inst._input_length = payload.get("input_length")
+        raw_in_len = payload.get("input_length")
+        inst._input_length = int(raw_in_len) if raw_in_len is not None else None
         inst._n_channels = int(payload.get("n_channels", 1))
         inst._exo_mean = np.asarray(payload["exo_mean"], dtype=float) if payload.get("exo_mean") is not None else None
         inst._exo_std = np.asarray(payload["exo_std"], dtype=float) if payload.get("exo_std") is not None else None

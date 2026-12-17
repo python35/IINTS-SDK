@@ -1588,8 +1588,9 @@ dependencies = [
 
 [[package]]
 name = "iints-af-tauri"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
+ "iints-mcu-glucose-int8",
  "serde",
  "serde_json",
  "tauri",
@@ -1598,6 +1599,10 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
 ]
+
+[[package]]
+name = "iints-mcu-glucose-int8"
+version = "0.1.0"
 
 [[package]]
 name = "indexmap"

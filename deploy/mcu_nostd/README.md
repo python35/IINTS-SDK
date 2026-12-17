@@ -9,6 +9,7 @@
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`micro_c12_fault_kd`** | `1,484` | `1,484 B` | `480 B` | **`1,964 B` (`1.918 KiB`)** | `16 B` (`4 × f32`) | `~3.2 KiB` | `12` (`4 horizons × [Q05, Q50, Q95]`) |
 | **`nano_c8_fault_kd`** | `868` | `868 B` | `348 B` | **`1,216 B` (`1.188 KiB`)** | `16 B` (`4 × f32`) | `~2.3 KiB` | `12` (`4 horizons × [Q05, Q50, Q95]`) |
+| **`symbolic_physio_shield`** (`c99/iints_symbolic_physio_shield_mcu.h`) | `11 / 61 / 133` + `2-Comp Shield` | `0` float (`Q8/Q12/Q14/Q18` `int32_t`) | `0 B` float | **`544 B` (`133p` `int32_t`)** | `12 B` (`11p/61p`), `36 B` (`133p`), `24 B` (`2-Comp Shield`) | `< 128 B` | `12` (`+5..+60m` `Q8`) + `u_cmd_q18` |
 
 Both variants are trained via **Anchored Clean-Teacher Denoising Multi-Horizon Quantile Distillation** (`Round 8`) so that 15–30 min CGM signal dropouts (`LOCF`), AR(1) sensor noise, interstitial lag, and nocturnal **PISA compression artifacts (`-25` to `-40 mg/dL`)** are damped using causal Hovorka/Wilinska `IOB` & `COB` state channels.
 

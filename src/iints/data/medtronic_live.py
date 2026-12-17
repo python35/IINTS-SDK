@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlencode, urlparse
@@ -280,7 +281,7 @@ def _nearest_glucose_index(
     if not candidates:
         return None
     nearest = min(candidates, key=lambda idx: abs(glucose_times[idx] - event_time))
-    if abs(glucose_times[nearest] - event_time) > pd.Timedelta(minutes=tolerance_minutes):
+    if abs(glucose_times[nearest] - event_time) > timedelta(minutes=float(tolerance_minutes)):
         return None
     return nearest
 

@@ -79,9 +79,10 @@ def evaluate_carelink_csv(
     initial_train_days: float = 30.0,
     bad_sensor_days: Sequence = (),
     horizons: Sequence[int] = bt.HORIZONS,
+    auto_basal_mode: str = "causal_programmed",
 ) -> Dict[str, Any]:
-    """Rolling-origin walk-forward evaluation with baselines and split-conformal coverage."""
-    timeline = load_timeline(csv_path)
+    """Strictly causal rolling-origin walk-forward evaluation (`auto_basal_mode='causal_programmed'`)."""
+    timeline = load_timeline(csv_path, auto_basal_mode=auto_basal_mode)
     cfg = config or IDENTIFIED
     table = bt.walk_forward(
         timeline,
@@ -149,9 +150,10 @@ def compare_variants(
     csv_path: Union[str, Path],
     *,
     train_days: Optional[float] = RECOMMENDED_TRAIN_DAYS,
+    auto_basal_mode: str = "causal_programmed",
 ) -> pd.DataFrame:
-    """Head-to-head A/B ablation of AR(2)-nesting and physiological meal models."""
-    timeline = load_timeline(csv_path)
+    """Head-to-head A/B ablation of AR(2)-nesting and physiological meal models (`causal_programmed` basal)."""
+    timeline = load_timeline(csv_path, auto_basal_mode=auto_basal_mode)
     variants: List[tuple[str, bt.PhysicsConfig]] = [
         ("v2_legacy_resid (hovorka_2comp)", IDENTIFIED_LEGACY_RESIDUAL),
         ("v2_ar2nested (hovorka_2comp)", IDENTIFIED),

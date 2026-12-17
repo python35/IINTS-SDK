@@ -181,7 +181,7 @@ class SimulatedMedtronicPumpTransport:
         glucose = self.start_glucose_mgdl + 12.0 * math.sin(phase) + meal_bump
         carbs = 38.0 if self.index == 5 else 0.0
         insulin = 3.1 if self.index == 6 else 0.0
-        timestamp = self.started_at + pd.Timedelta(minutes=self.index * self.step_minutes)
+        timestamp = self.started_at + timedelta(minutes=float(self.index * self.step_minutes))
         self.index += 1
         return PumpSnapshot(
             timestamp=timestamp,

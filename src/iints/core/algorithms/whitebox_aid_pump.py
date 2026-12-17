@@ -557,6 +557,73 @@ class WhiteBoxPumpStateEstimator:
         self.last_announced_carbs: float = 0.0
         self.last_valid_cgm_mgdl: float = self.target_glucose
 
+    def get_state(self) -> Dict[str, Any]:
+        """Serialize complete dynamic observer state with deep-copied histories (`H-1` & `H-3` safe)."""
+        return {
+            "target_glucose": float(self.target_glucose),
+            "isf": float(self.isf),
+            "icr": float(self.icr),
+            "basal_rate_u_hr": float(self.basal_rate_u_hr),
+            "dia_minutes": float(self.dia_minutes),
+            "peak_insulin_minutes": float(self.peak_insulin_minutes),
+            "carb_absorption_minutes": float(self.carb_absorption_minutes),
+            "tau_sc_minutes": float(self.tau_sc_minutes),
+            "tau_p_minutes": float(self.tau_p_minutes),
+            "elapsed_minutes": float(self.elapsed_minutes),
+            "initialized": bool(self.initialized),
+            "insulin_history": [(float(t), float(u), float(ex)) for t, u, ex in self.insulin_history],
+            "carb_history": [[float(t), float(rem), float(init)] for t, rem, init in self.carb_history],
+            "i_sc_u_hr": float(self.i_sc_u_hr),
+            "i_p_u_hr": float(self.i_p_u_hr),
+            "x_hat": self.x_hat.tolist(),
+            "retrospective_residual_mgdl_min": float(self.retrospective_residual_mgdl_min),
+            "bayesian_isf_multiplier": float(self.bayesian_isf_multiplier),
+            "adaptive_tdd_units": float(self.adaptive_tdd_units),
+            "last_delivered_units": float(self.last_delivered_units),
+            "last_announced_carbs": float(self.last_announced_carbs),
+            "last_valid_cgm_mgdl": float(self.last_valid_cgm_mgdl),
+        }
+
+    def set_state(self, state: Dict[str, Any]) -> None:
+        """Restore complete dynamic observer state from a `get_state()` snapshot."""
+        if not state:
+            return
+        self.target_glucose = float(state.get("target_glucose", self.target_glucose))
+        self.isf = max(5.0, float(state.get("isf", self.isf)))
+        self.icr = max(1.0, float(state.get("icr", self.icr)))
+        self.basal_rate_u_hr = max(0.0, float(state.get("basal_rate_u_hr", self.basal_rate_u_hr)))
+        self.dia_minutes = max(120.0, float(state.get("dia_minutes", self.dia_minutes)))
+        self.peak_insulin_minutes = max(30.0, float(state.get("peak_insulin_minutes", self.peak_insulin_minutes)))
+        self.carb_absorption_minutes = max(60.0, float(state.get("carb_absorption_minutes", self.carb_absorption_minutes)))
+        self.tau_sc_minutes = max(15.0, float(state.get("tau_sc_minutes", self.tau_sc_minutes)))
+        self.tau_p_minutes = max(20.0, float(state.get("tau_p_minutes", self.tau_p_minutes)))
+        self.elapsed_minutes = float(state.get("elapsed_minutes", self.elapsed_minutes))
+        self.initialized = bool(state.get("initialized", self.initialized))
+        if "insulin_history" in state:
+            self.insulin_history = [
+                (float(item[0]), float(item[1]), float(item[2])) for item in state["insulin_history"]
+            ]
+        if "carb_history" in state:
+            self.carb_history = [
+                [float(item[0]), float(item[1]), float(item[2])] for item in state["carb_history"]
+            ]
+        self.i_sc_u_hr = float(state.get("i_sc_u_hr", self.i_sc_u_hr))
+        self.i_p_u_hr = float(state.get("i_p_u_hr", self.i_p_u_hr))
+        if "x_hat" in state:
+            arr = np.asarray(state["x_hat"], dtype=float).ravel()
+            if arr.size == 3 and np.all(np.isfinite(arr)):
+                self.x_hat = arr.copy()
+        self.retrospective_residual_mgdl_min = float(
+            state.get("retrospective_residual_mgdl_min", self.retrospective_residual_mgdl_min)
+        )
+        self.bayesian_isf_multiplier = float(
+            state.get("bayesian_isf_multiplier", self.bayesian_isf_multiplier)
+        )
+        self.adaptive_tdd_units = float(state.get("adaptive_tdd_units", self.adaptive_tdd_units))
+        self.last_delivered_units = float(state.get("last_delivered_units", self.last_delivered_units))
+        self.last_announced_carbs = float(state.get("last_announced_carbs", self.last_announced_carbs))
+        self.last_valid_cgm_mgdl = float(state.get("last_valid_cgm_mgdl", self.last_valid_cgm_mgdl))
+
     def state_space_matrices(self, dt: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Return discrete-time $(A, B_u, B_d, C)$ for sample interval `dt` (minutes)."""
 
@@ -1096,6 +1163,69 @@ class WhiteBoxAIDPumpAlgorithm(InsulinAlgorithm):
     def reset(self) -> None:
         super().reset()
         self._init_mathematical_state()
+
+    def get_state(self) -> Dict[str, Any]:
+        """Serialize complete dynamic controller state for exact `Simulator.save_state()` / IPE branching (`H-1`)."""
+        return {
+            "state_schema": "whitebox_aid_pump_v3",
+            "active_preset": self.active_preset,
+            "control_law": str(self.control_law),
+            "observer": self.observer.get_state(),
+            "pid_integral_u_hr": float(self.pid_integral_u_hr),
+            "prev_error_mgdl": float(self.prev_error_mgdl),
+            "last_auto_correction_time_min": float(self.last_auto_correction_time_min),
+            "bionic_adaptive_basal_u_hr": float(self.bionic_adaptive_basal_u_hr),
+            "v2_obs_ring": [list(map(float, row)) for row in self._v2_obs_ring],
+            "v2_timed_obs_buf": [(float(t), list(map(float, row))) for t, row in self._v2_timed_obs_buf],
+            "v2_last_knot_min": float(self._v2_last_knot_min),
+            "prev_cgm_mgdl": None if self._prev_cgm_mgdl is None else float(self._prev_cgm_mgdl),
+            "post_pisa_steps_left": int(self._post_pisa_steps_left),
+            "post_pisa_minutes_left": float(self._post_pisa_minutes_left),
+            "fpu_delayed_bolus_pool_u": float(self._fpu_delayed_bolus_pool_u),
+            "fpu_tau_min": float(self._fpu_tau_min),
+            "v2_bridge_state": (
+                self._v2_bridge.get_state()
+                if self._v2_bridge is not None and hasattr(self._v2_bridge, "get_state")
+                else None
+            ),
+        }
+
+    def set_state(self, state: Dict[str, Any]) -> None:
+        """Restore complete dynamic controller state from `get_state()` (`H-1` bit-exact continuation)."""
+        if not state:
+            return
+        if "observer" in state and isinstance(state["observer"], dict):
+            self.observer.set_state(state["observer"])
+        self.pid_integral_u_hr = float(state.get("pid_integral_u_hr", self.pid_integral_u_hr))
+        self.prev_error_mgdl = float(state.get("prev_error_mgdl", self.prev_error_mgdl))
+        self.last_auto_correction_time_min = float(
+            state.get("last_auto_correction_time_min", self.last_auto_correction_time_min)
+        )
+        self.bionic_adaptive_basal_u_hr = float(
+            state.get("bionic_adaptive_basal_u_hr", self.bionic_adaptive_basal_u_hr)
+        )
+        if "v2_obs_ring" in state:
+            self._v2_obs_ring = [list(map(float, row)) for row in state["v2_obs_ring"]]
+        if "v2_timed_obs_buf" in state:
+            self._v2_timed_obs_buf = [
+                (float(t), list(map(float, row))) for t, row in state["v2_timed_obs_buf"]
+            ]
+        self._v2_last_knot_min = float(state.get("v2_last_knot_min", self._v2_last_knot_min))
+        prev_cgm = state.get("prev_cgm_mgdl", self._prev_cgm_mgdl)
+        self._prev_cgm_mgdl = None if prev_cgm is None else float(prev_cgm)
+        self._post_pisa_steps_left = int(state.get("post_pisa_steps_left", self._post_pisa_steps_left))
+        self._post_pisa_minutes_left = float(
+            state.get("post_pisa_minutes_left", self._post_pisa_minutes_left)
+        )
+        self._fpu_delayed_bolus_pool_u = float(
+            state.get("fpu_delayed_bolus_pool_u", self._fpu_delayed_bolus_pool_u)
+        )
+        self._fpu_tau_min = float(state.get("fpu_tau_min", self._fpu_tau_min))
+        v2_st = state.get("v2_bridge_state")
+        if isinstance(v2_st, dict):
+            bridge = self._ensure_v2_bridge()
+            if hasattr(bridge, "set_state"):
+                bridge.set_state(v2_st)
 
     def _compute_pid_ifb_law(
         self,

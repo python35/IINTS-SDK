@@ -64,6 +64,24 @@ RUN_HISTORY_FILENAME = ".iints-desktop-history.jsonl"
 
 DESKTOP_PRESETS: tuple[DesktopPreset, ...] = (
     DesktopPreset(
+        key="nextgen-v3-aid",
+        title="NextGen v3 AID + Guard C (Full Day)",
+        preset_name="realistic_reference_day",
+        audience="Algorithm research",
+        description=(
+            "Runs WhiteBoxAIDPumpAlgorithm.from_preset('nextgen_v3') combining pediatric/adult "
+            "dimensional scaling, AlphaEvolve regime-fusion, evolved_v3 PISA onset gating, and "
+            "Warsaw-Hovorka FPU dual-wave readiness across a 24-hour day (research only)."
+        ),
+        expected_output="24-hour CSV trajectory, 5-band TIR & GRI visual digest, and report artifacts.",
+        talk_track=(
+            "Show how nextgen_v3 unifies 6 canonical pump laws with INT8 physics-gated safety.",
+            "Inspect the 5-band TIR, GRI Zone A-E gauge, and MedGemma 2 grounded briefing.",
+            "Click keyframe chips to jump the Digital Twin directly to peak, nadir, or guard events.",
+            "Emphasize research-only scope: not a medical device and never used for clinical dosing.",
+        ),
+    ),
+    DesktopPreset(
         key="doctor-safety",
         title="Doctor safety discussion",
         preset_name="hypo_prone_night",
@@ -226,8 +244,14 @@ def run_demo_preset(
     preset = get_preset(resolved_preset_name)
     folder_name = _safe_slug(f"{desktop_preset.key}-{resolved_preset_name}")
     target = _new_run_directory(base_output, folder_name)
+    if desktop_preset.key == "nextgen-v3-aid":
+        from iints.core.algorithms.whitebox_aid_pump import WhiteBoxAIDPumpAlgorithm
+
+        algo_instance: Any = WhiteBoxAIDPumpAlgorithm.from_preset("nextgen_v3")
+    else:
+        algo_instance = ClinicalBaselineAlgorithm()
     outputs: dict[str, Any] = run_full(
-        algorithm=ClinicalBaselineAlgorithm(),
+        algorithm=algo_instance,
         scenario=preset["scenario"],
         patient_config=preset["patient_config"],
         duration_minutes=int(preset["duration_minutes"]),

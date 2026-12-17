@@ -139,8 +139,10 @@ def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
                 pass
     except Exception:
         try:
-            if os.name != "nt":
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            killpg_fn = getattr(os, "killpg", None)
+            getpgid_fn = getattr(os, "getpgid", None)
+            if os.name != "nt" and callable(killpg_fn) and callable(getpgid_fn):
+                killpg_fn(getpgid_fn(proc.pid), signal.SIGTERM)
             else:
                 proc.terminate()
             proc.wait(timeout=2.0)

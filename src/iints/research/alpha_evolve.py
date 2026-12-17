@@ -382,6 +382,7 @@ def compile_sandboxed_function(source_code: str, func_name: str) -> Callable[...
         "numpy": np,
         "math": math,
     }
+    assert isinstance(tree, ast.Module)
     code_obj = compile(tree, filename="<iints_evolve_candidate>", mode="exec")
     exec(code_obj, env, env)  # nosec B102 - AST-whitelisted pure math/numpy sandbox with restricted builtins
     fn = env.get(func_name)

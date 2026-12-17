@@ -218,7 +218,7 @@ def bartlett_effective_sample_size(series: ArrayLike, *, max_lag: int = 48) -> f
         rhos[k] = float(np.dot(centered[:-k], centered[k:]) / (n * gamma0))
 
     # Geyer paired autocovariance sequence Gamma_m = rho_{2m} + rho_{2m+1}
-    gammas = []
+    gammas: list[float] = []
     for m in range(0, (limit + 1) // 2):
         g_m = rhos[2 * m] + rhos[2 * m + 1]
         if g_m <= 0.0:

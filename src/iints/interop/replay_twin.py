@@ -48,7 +48,7 @@ CLINICAL_USE: bool = False
 MEDICAL_DEVICE: bool = False
 
 
-def compute_consensus_glycemic_metrics(glucose_mgdl: Sequence[float]) -> Dict[str, float]:
+def compute_consensus_glycemic_metrics(glucose_mgdl: Sequence[float] | np.ndarray) -> Dict[str, float]:
     """Compute international consensus CGM/BG metrics (Battelino 2019; Kovatchev LBGI/HBGI; Klonoff GRI)."""
     arr = np.asarray(glucose_mgdl, dtype=np.float64)
     arr = arr[np.isfinite(arr)]

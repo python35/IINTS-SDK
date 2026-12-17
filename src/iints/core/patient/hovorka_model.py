@@ -254,7 +254,7 @@ class HovorkaPatientModel:
         import dataclasses as _dataclasses
 
         _base = hovorka_params if hovorka_params else HovorkaParameters()
-        _default_t_max_G = HovorkaParameters.__dataclass_fields__["t_max_G"].default
+        _default_t_max_G = HovorkaParameters().t_max_G
         if float(_base.t_max_G) == float(_default_t_max_G):
             _base = _dataclasses.replace(
                 _base, t_max_G=1.0 / max(float(glucose_absorption_rate), 1e-6))
@@ -924,13 +924,19 @@ class HovorkaPatientModel:
             "carbs_on_board": self.carbs_on_board,
             "last_delivered_insulin_units": self.last_delivered_insulin_units,
             "last_delivered_glucagon_mg": self.last_delivered_glucagon_mg,
-            "active_insulin_doses": self.active_insulin_doses,
-            "active_carb_intakes": self.active_carb_intakes,
+            "active_insulin_doses": [dict(ev) for ev in self.active_insulin_doses],
+            "active_carb_intakes": [dict(ev) for ev in self.active_carb_intakes],
             "is_exercising": self.is_exercising,
             "exercise_intensity": self.exercise_intensity,
             "is_stressed": self.is_stressed,
             "stress_intensity": self.stress_intensity,
-            "last_unsupported_event": getattr(self, "_last_unsupported_event", None),
+            "last_input_rates": [float(self._last_input_rates[0]), float(self._last_input_rates[1])],
+            "last_ode_time": float(self._last_ode_time),
+            "last_unsupported_event": (
+                dict(self._last_unsupported_event)
+                if self._last_unsupported_event is not None
+                else None
+            ),
         }
 
     def set_state(self, state: Dict[str, Any]) -> None:
@@ -1039,7 +1045,21 @@ class HovorkaPatientModel:
                 name="insulin_sensitivity_scale",
                 minimum=1e-9,
             )
-        self._last_unsupported_event = state.get("last_unsupported_event")
+        if "last_input_rates" in state:
+            rates = state["last_input_rates"]
+            if isinstance(rates, (list, tuple)) and len(rates) == 2:
+                self._last_input_rates = (
+                    validated_snapshot_scalar(rates[0], name="last_input_rates[0]", minimum=0.0),
+                    validated_snapshot_scalar(rates[1], name="last_input_rates[1]", minimum=0.0),
+                )
+        if "last_ode_time" in state:
+            self._last_ode_time = validated_snapshot_scalar(
+                state["last_ode_time"],
+                name="last_ode_time",
+                minimum=0.0,
+            )
+        raw_unsub = state.get("last_unsupported_event")
+        self._last_unsupported_event = dict(raw_unsub) if isinstance(raw_unsub, dict) else raw_unsub
 
     # ------------------------------------------------------------------
     # ODE right-hand-side

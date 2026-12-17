@@ -70,15 +70,47 @@ deliberately auditable: the same expressions that produce a trajectory also emit
 the per-step compartment and flux values, so a reported number can be traced
 back to the equation that produced it.
 
-The software is explicitly research and educational. It is not a medical device,
-its parameterisation is not clinically validated, and it must not be used to
-determine a real insulin dose. The registry, the evidence classes and the
-reporting layer are designed to keep that boundary visible in the output rather
-than only in the documentation.
+# Architecture and external validation
+
+Beyond ODE simulation, IINTS-AF couples four interoperable layers under a strict
+zero-lookahead contract:
+
+1. **Derived and white-box control synthesis**: Analytical Hovorka
+   linearisation, a ten-state Kalman meal-disturbance observer, infinite-horizon
+   discrete algebraic Riccati terminal weighting, and a strictly convex
+   box-constrained quadratic programme (`BoxQP`) emitting per-step
+   Karush–Kuhn–Tucker optimality residuals, alongside observable-only white-box
+   models of published automated insulin delivery (AID) control laws (`PID-IFB`,
+   trajectory-brake `Control-IQ`, `Zone-MPC`, `OpenAPS oref0/oref1`, Bayesian
+   `CamAPS`, and autonomous `Bionic Pancreas`).
+2. **Ultra-compact fault-hardened edge forecasting**: A physics-gated dual-`INT8`
+   temporal convolutional forecaster (`3,196 B` total weight ROM, `16 B` causal
+   total-daily-dose exogenous scaler, and `1,232 B` anomaly-quarantined online
+   conformal calibration) exported with bit-exact parity to ANSI C99 and
+   bare-metal `#![no_std]` Rust (`Cortex-M4F`, `Cortex-M33F` and `RISC-V`
+   `staticlib` targets with zero heap allocation).
+3. **Ecosystem and counterfactual bridges**: Native adapters for the 30-patient
+   `UVA/Padova` (`simglucose`) cohort [@xie2018], `OpenAPS oref0` JSON payloads,
+   `Nightscout`/`CGMSIM` telemetry, `Gymnasium` reinforcement-learning loops, and
+   zero-residual counterfactual clinical replay twins.
+4. **Leakage-free multi-cohort adapters**: Pre-registered external evaluation
+   pipelines spanning `OhioT1DM` [@marling2020], `AZT1D` [@khamesian2025azt1d],
+   `HUPA-UCM` [@hidalgo2024hupa], `ShanghaiT1DM` [@zhao2023shanghait1dm],
+   `MTOS-T1D` [@mtos2025], `T1D-UOM` [@alsuhaymi2025t1duom], pediatric ages 2–5
+   in `PEDAP` [@wadwa2023pedap], and elderly sensor-aging cohorts (`AIDE-T1D`).
+
+The software is explicitly research and educational (`clinical_use=False`,
+`medical_device=False`). It is not a medical device, its parameterisation is not
+clinically certified, and it must not be used to determine a real insulin dose.
+The registry, the evidence classes and the reporting layer are designed to keep
+that boundary visible in the output rather than only in the documentation.
 
 # Acknowledgements
 
-Development made use of the OhioT1DM dataset [@marling2020] for held-out
-forecasting evaluation.
+Development and external validation made use of the OhioT1DM [@marling2020],
+AZT1D [@khamesian2025azt1d], HUPA-UCM [@hidalgo2024hupa], ShanghaiT1DM
+[@zhao2023shanghait1dm], MTOS-T1D [@mtos2025], T1D-UOM [@alsuhaymi2025t1duom],
+and Jaeb Center public clinical trial datasets (`PEDAP` [@wadwa2023pedap],
+`DCLP3`, `AIDE-T1D`, and `Loop`).
 
 # References

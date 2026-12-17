@@ -317,7 +317,7 @@ class BergmanPatientModel:
             import dataclasses as _dataclasses
 
             _base = bergman_params
-            _default_k_abs = BergmanParameters.__dataclass_fields__["k_abs"].default
+            _default_k_abs = BergmanParameters().k_abs
             if float(_base.k_abs) == float(_default_k_abs):
                 _base = _dataclasses.replace(_base, k_abs=float(glucose_absorption_rate))
             self.params = _base
