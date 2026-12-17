@@ -64,6 +64,7 @@ def test_backward_causal_15m_extractor_has_zero_ulp_future_dependence() -> None:
 
 def test_mtos_retroactive_carb_edit_does_not_leak_before_edit_time(tmp_path: Path) -> None:
     """A meal eaten at t=60m but edited/entered at t=120m must have COB == 0 at t=90m."""
+    pytest.importorskip("pyarrow", reason="pyarrow optional research extra required for Parquet test")
     n = 60
     ms = np.arange(n, dtype=np.int64) * 300_000  # 5-min steps
     carbs = np.full(n, np.nan)

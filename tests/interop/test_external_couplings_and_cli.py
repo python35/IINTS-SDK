@@ -36,7 +36,8 @@ from iints.sdk2 import PatientSpec, create_virtual_patient
 
 
 def test_uva_padova_30vp_catalog_and_steady_state() -> None:
-    assert is_simglucose_available() is True
+    if not is_simglucose_available():
+        pytest.skip("Optional dependency 'simglucose' is not installed in this environment")
     all_pts = list_uva_padova_patients()
     assert len(all_pts) == 30
     assert len(list_uva_padova_patients("child")) == 10
@@ -58,6 +59,8 @@ def test_uva_padova_30vp_catalog_and_steady_state() -> None:
 
 
 def test_highlevel_run_simulation_supports_simglucose_patient_id(tmp_path: Path) -> None:
+    if not is_simglucose_available():
+        pytest.skip("Optional dependency 'simglucose' is not installed in this environment")
     out = run_simulation(
         algorithm=StandardPumpAlgorithm,
         patient_model_type="simglucose",
@@ -197,7 +200,10 @@ def test_nightscout_cgmsim_roundtrip_and_openaps_conversion() -> None:
 
 @pytest.mark.parametrize("backend", ("simglucose", "hovorka", "bergman"))
 def test_gymnasium_closed_loop_env_compliance(backend: str) -> None:
-    assert GYMNASIUM_AVAILABLE is True
+    if not GYMNASIUM_AVAILABLE:
+        pytest.skip("Optional dependency 'gymnasium' is not installed in this environment")
+    if backend == "simglucose" and not is_simglucose_available():
+        pytest.skip("Optional dependency 'simglucose' is not installed in this environment")
     from gymnasium.utils.env_checker import check_env
 
     env = IINTSClosedLoopGymEnv(
@@ -268,9 +274,10 @@ def test_cli_studio_and_tauri_interop_surfaces(tmp_path: Path) -> None:
     assert payload_list["clinical_use"] is False
     assert len(payload_list["couplings"]) == 5
 
-    res_uva = runner.invoke(app, ["interop", "uva-padova-cohort", "--age-group", "child", "--json"])
-    assert res_uva.exit_code == 0
-    assert json.loads(res_uva.stdout)["count"] == 10
+    if is_simglucose_available():
+        res_uva = runner.invoke(app, ["interop", "uva-padova-cohort", "--age-group", "child", "--json"])
+        assert res_uva.exit_code == 0
+        assert json.loads(res_uva.stdout)["count"] == 10
 
     g_path = tmp_path / "glucose.json"
     p_path = tmp_path / "profile.json"
@@ -301,9 +308,10 @@ def test_cli_studio_and_tauri_interop_surfaces(tmp_path: Path) -> None:
     assert st_res.status_code == 200
     assert st_res.json()["clinical_use"] is False
 
-    uva_res = client.get("/api/interop/uva-padova-patients?age_group=adult")
-    assert uva_res.status_code == 200
-    assert uva_res.json()["count"] == 10
+    if is_simglucose_available():
+        uva_res = client.get("/api/interop/uva-padova-patients?age_group=adult")
+        assert uva_res.status_code == 200
+        assert uva_res.json()["count"] == 10
 
     # Tauri Desktop Bridge interop subcommands
     env = {**os.environ, "PYTHONPATH": str(Path.cwd() / "src")}

@@ -395,6 +395,7 @@ def test_round8_fault_hardened_int8_and_mcu_export(tmp_path: Path) -> None:
     assert (tmp_path / "r8_out" / "round8_mcu_c99_rust_benchmark.csv").is_file()
 
 
+@pytest.mark.skipif(not TORCH_AVAILABLE, reason="PyTorch required for DualHeadSharedMiniTCN")
 def test_round9_physics_gate_episode_replay_and_streaming_lookahead(tmp_path: Path) -> None:
     from iints.forecasting.evaluation.episode_replay import (
         evaluate_episode_alarm_stream,

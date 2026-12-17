@@ -7,7 +7,7 @@ authors:
     given-names: "Rune"
     email: "rune.bobbaers@gmail.com"
     # orcid: "https://orcid.org/0000-0000-0000-0000"  # required by JOSS -- fill in
-version: "1.5.39"
+version: "1.5.40"
 date-released: "2026-12-17"
 repository-code: "https://github.com/python35/IINTS-SDK"
 url: "https://iints.org"

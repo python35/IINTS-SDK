@@ -80,7 +80,7 @@ def _parse_ohio_ts(raw_ts: Optional[str]) -> Optional[pd.Timestamp]:
     return None if pd.isna(ts) else ts
 
 
-def _parse_subject_events_from_xml(xml_path: Path) -> Tuple[str, str, Dict[str, List[Dict[str, object]]]]:
+def _parse_subject_events_from_xml(xml_path: Path) -> Tuple[str, str, Dict[str, List[Dict[str, Any]]]]:
     split = _infer_split_from_filename(xml_path)
     if split not in {"train", "test"}:
         raise ValueError(f"Cannot determine train/test split for {xml_path.name}")
@@ -91,7 +91,7 @@ def _parse_subject_events_from_xml(xml_path: Path) -> Tuple[str, str, Dict[str, 
         m = re.match(r"^(\d{3})", xml_path.name)
         sid = m.group(1) if m else xml_path.stem
 
-    events: Dict[str, List[Dict[str, object]]] = {
+    events: Dict[str, List[Dict[str, Any]]] = {
         "basal": [],
         "temp_basal": [],
         "bolus": [],
@@ -146,7 +146,7 @@ def _parse_subject_events_from_xml(xml_path: Path) -> Tuple[str, str, Dict[str, 
 
 def _compute_subject_causal_pkpd_on_grid(
     cgm_ts: np.ndarray,
-    events: Dict[str, List[Dict[str, object]]],
+    events: Dict[str, List[Dict[str, Any]]],
     cfg: PKPDConfig,
     *,
     train_fit_cutoff_ns: Optional[int] = None,
@@ -188,19 +188,19 @@ def _compute_subject_causal_pkpd_on_grid(
 
     active_basal = np.full(n_grid, tonic_basal_u_hr, dtype=np.float64)
     for b in basals:
-        b_ns = int(pd.Timestamp(b["ts"]).value)  # type: ignore[arg-type]
+        b_ns = int(pd.Timestamp(b["ts"]).value)
         idx0 = int(np.searchsorted(grid_ns, b_ns, side="left"))
         if idx0 < n_grid:
-            active_basal[idx0:] = float(b["rate_u_hr"])  # type: ignore[arg-type]
+            active_basal[idx0:] = float(b["rate_u_hr"])
 
     # Apply temporary basal overrides causally over [t0, t1]
-    for tb in sorted(events["temp_basal"], key=lambda d: d["t0"]):  # type: ignore[arg-type,return-value]
-        t0_ns = int(pd.Timestamp(tb["t0"]).value)  # type: ignore[arg-type]
-        t1_ns = int(pd.Timestamp(tb["t1"]).value)  # type: ignore[arg-type]
+    for tb in sorted(events["temp_basal"], key=lambda d: d["t0"]):
+        t0_ns = int(pd.Timestamp(tb["t0"]).value)
+        t1_ns = int(pd.Timestamp(tb["t1"]).value)
         i0 = int(np.searchsorted(grid_ns, t0_ns, side="left"))
         i1 = int(np.searchsorted(grid_ns, t1_ns, side="right"))
         if i0 < n_grid and i1 > i0:
-            active_basal[i0 : min(n_grid, i1)] = float(tb["rate_u_hr"])  # type: ignore[arg-type]
+            active_basal[i0 : min(n_grid, i1)] = float(tb["rate_u_hr"])
 
     # Net 5-minute insulin impulse relative to subject's tonic train_fit basal (Units per 5-min bin)
     insulin_impulses_u = (active_basal - tonic_basal_u_hr) * (5.0 / 60.0)
@@ -208,15 +208,15 @@ def _compute_subject_causal_pkpd_on_grid(
     # Add discrete & extended square-wave boluses strictly at causal bin >= bolus timestamp
     carb_candidates: List[Tuple[int, int, float]] = []  # (ts_ns, priority: 0=meal / 1=bwz, carbs_g)
     for m in events["meal"]:
-        m_ns = int(pd.Timestamp(m["ts"]).value)  # type: ignore[arg-type]
-        carb_candidates.append((m_ns, 0, float(m["carbs_g"])))  # type: ignore[arg-type]
+        m_ns = int(pd.Timestamp(m["ts"]).value)
+        carb_candidates.append((m_ns, 0, float(m["carbs_g"])))
 
     dedup_ns = int(cfg.bwz_dedup_window_min * 60.0 * 1e9)
 
     for bol in events["bolus"]:
-        t0_ns = int(pd.Timestamp(bol["t0"]).value)  # type: ignore[arg-type]
-        t1_ns = int(pd.Timestamp(bol["t1"]).value)  # type: ignore[arg-type]
-        dose = float(bol["dose_u"])  # type: ignore[arg-type]
+        t0_ns = int(pd.Timestamp(bol["t0"]).value)
+        t1_ns = int(pd.Timestamp(bol["t1"]).value)
+        dose = float(bol["dose_u"])
         dur_min = max(0.0, (t1_ns - t0_ns) / (60.0 * 1e9))
         if dur_min <= 7.5:
             idx_b = int(np.searchsorted(grid_ns, t0_ns, side="left"))
@@ -230,7 +230,7 @@ def _compute_subject_causal_pkpd_on_grid(
             if i0 < n_grid and bins > 0:
                 insulin_impulses_u[i0 : min(n_grid, i1)] += dose / float(bins)
 
-        bwz_c = float(bol["bwz_carbs_g"])  # type: ignore[arg-type]
+        bwz_c = float(bol["bwz_carbs_g"])
         if bwz_c > 0.0:
             carb_candidates.append((t0_ns, 1, bwz_c))
 

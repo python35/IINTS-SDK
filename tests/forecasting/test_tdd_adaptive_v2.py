@@ -2,26 +2,12 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import numpy as np
 
-from iints.forecasting.models.mini_tcn import MiniGlucoseTCNPredictor
+from iints.forecasting.models.bundled_mcu_v2_weights import load_bundled_v2_physics_gated_forecaster
 from iints.forecasting.models.tdd_adaptive_v2 import (
     CausalTDDAdaptiveExogenousScaler,
     FaultSafeOnlineStreamingV2,
-    HypoPreservingPhysicsGatedV2,
-)
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CKPT_DIR = (
-    REPO_ROOT
-    / "results"
-    / "ohiot1dm_jetson_studies"
-    / "round8_fault_hardened_int8_mcu"
-    / "jetson-orin-01-job-20261130T110647Z-b146347a-61c0f984"
-    / "artifacts"
-    / "mcu_firmware"
 )
 
 
@@ -53,20 +39,7 @@ def test_causal_tdd_scaler_zero_lookahead_and_homothetic_compression() -> None:
 
 
 def test_v2_gated_and_quarantined_online_streaming_safety() -> None:
-    m_std = MiniGlucoseTCNPredictor.from_checkpoint_dict(
-        json.loads((CKPT_DIR / "iints_micro_c12_std_checkpoint.json").read_text(encoding="utf-8"))
-    )
-    m_nano = MiniGlucoseTCNPredictor.from_checkpoint_dict(
-        json.loads((CKPT_DIR / "iints_nano_c8_fault_kd_checkpoint.json").read_text(encoding="utf-8"))
-    )
-    v2 = HypoPreservingPhysicsGatedV2(
-        m_std,
-        m_nano,
-        [5.14814785, 7.13053225, 11.0863892, 16.3371392],
-        [-1.2308857, -0.686128064, -3.34762717, -3.98641624],
-        [9.59675665, 11.9211961, 15.8803146, 18.0692634],
-        [-1.48985199, -1.93171756, -4.21031498, -5.08991287],
-    )
+    _scaler, v2, _online = load_bundled_v2_physics_gated_forecaster()
     assert v2.int8_rom_bytes() == 3196
 
     # Build 60-step stream with a severe -38 mg/dL PISA plunge at step 40

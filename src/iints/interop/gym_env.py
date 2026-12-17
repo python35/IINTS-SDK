@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import deque
 import math
-from typing import Any, Deque, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Deque, Dict, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -36,12 +36,37 @@ try:
     from gymnasium import spaces
 
     GYMNASIUM_AVAILABLE = True
-    _BaseEnv = gym.Env
 except ImportError:  # pragma: no cover - graceful fallback when gymnasium not installed
     gym = None  # type: ignore[assignment]
     spaces = None  # type: ignore[assignment]
     GYMNASIUM_AVAILABLE = False
-    _BaseEnv = object  # type: ignore[assignment,misc]
+
+if TYPE_CHECKING:
+    class _BaseEnv:
+        action_space: Any
+        observation_space: Any
+
+        def reset(
+            self,
+            *,
+            seed: Optional[int] = None,
+            options: Optional[Dict[str, Any]] = None,
+        ) -> Any:
+            return None
+elif GYMNASIUM_AVAILABLE:
+    _BaseEnv = gym.Env
+else:
+    class _BaseEnv:
+        action_space: Any
+        observation_space: Any
+
+        def reset(
+            self,
+            *,
+            seed: Optional[int] = None,
+            options: Optional[Dict[str, Any]] = None,
+        ) -> Any:
+            return None
 
 __all__ = [
     "CLINICAL_USE",
@@ -62,10 +87,10 @@ def magni_glycemic_risk(glucose_mgdl: float) -> float:
     return float(10.0 * (f_g * f_g))
 
 
-class IINTSClosedLoopGymEnv(_BaseEnv):  # type: ignore[misc]
+class IINTSClosedLoopGymEnv(_BaseEnv):
     """Standard `Gymnasium` closed-loop T1D environment backed by `IINTS` + `simglucose`."""
 
-    metadata = {"render_modes": []}
+    metadata: Dict[str, List[str]] = {"render_modes": []}
 
     def __init__(
         self,

@@ -360,7 +360,7 @@ class ClinicalReportGenerator:
 
             time_minutes = row.get("time_minutes")
             try:
-                normalized_time = None if pd.isna(time_minutes) else float(time_minutes)
+                normalized_time = None if time_minutes is None or pd.isna(time_minutes) else float(time_minutes)
             except (TypeError, ValueError):
                 normalized_time = None
 
