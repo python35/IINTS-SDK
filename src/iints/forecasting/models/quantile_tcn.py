@@ -250,11 +250,11 @@ class QuantileCQRTCNPredictor(WindowForecaster):
         self._n_channels = 1 if arr.ndim == 2 else int(arr.shape[2])
         self.scaler.fit(g_tr)
         if g_tr.shape[1] >= 2:
-            self.step_scale = float(max(1.0, np.std(np.diff(g_tr, axis=1))))
+            self.step_scale = max(1.0, float(np.std(np.diff(g_tr, axis=1))))
         else:
             self.step_scale = 5.0
         deltas = y_tr - g_tr[:, -1]
-        self.delta_scale = float(max(1.0, np.std(deltas)))
+        self.delta_scale = max(1.0, float(np.std(deltas)))
 
         z_tr, last_tr = self._prepare_3d(arr, check_dims=False)
         target_tr = deltas / self.delta_scale

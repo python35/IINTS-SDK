@@ -202,7 +202,7 @@ class EdgeInferenceArtifact:
         if self.architecture == "ridge":
             z_g = (x2 - self._mean) / self._std
             if extra is not None:
-                exo_flat = extra.reshape(len(x2), -1)
+                exo_flat: np.ndarray = extra.reshape(len(x2), -1)
                 if self._exo_mean is not None and self._exo_std is not None and len(self._exo_mean) == exo_flat.shape[1]:
                     exo_flat = (exo_flat - self._exo_mean[None, :]) / self._exo_std[None, :]
                 z_all = np.concatenate([z_g, exo_flat], axis=1)

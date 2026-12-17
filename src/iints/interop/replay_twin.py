@@ -332,7 +332,7 @@ class CalibratedClinicalReplayTwin:
         if not np.isfinite(raw_cgm).any():
             raise ValueError("replay_df contains no finite glucose values in [20, 600] mg/dL")
         # Forward/backward fill missing historical CGM solely to form continuous ground-truth reference
-        ref_bg = pd.Series(raw_cgm).interpolate(limit_direction="both").bfill().ffill().to_numpy(dtype=np.float64)
+        ref_bg: np.ndarray = pd.Series(raw_cgm).interpolate(limit_direction="both").bfill().ffill().to_numpy(dtype=np.float64)
         ref_bg = np.clip(ref_bg, 30.0, 500.0)
         n_steps = len(ref_bg)
         if n_steps < 24:

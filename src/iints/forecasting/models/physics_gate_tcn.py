@@ -100,7 +100,7 @@ class CausalPhysicsInnovationGate:
         n, L = g.shape
 
         # 1. Trailing packet-freeze / LOCF flatline count
-        s_flat = np.zeros(n, dtype=np.float64)
+        s_flat: np.ndarray = np.zeros(n, dtype=np.float64)
         if L >= 4:
             diffs = np.abs(np.diff(g, axis=1))  # (N, L-1)
             is_zero = diffs < 0.05

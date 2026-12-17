@@ -322,11 +322,11 @@ def extract_backward_causal_multihorizon_bundle(
         valid_grp = grp[grp["is_valid"].to_numpy(dtype=bool)].sort_values("timestamp", kind="mergesort")
         if len(valid_grp) < 8:
             continue
-        ts_ns = valid_grp["timestamp"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+        ts_ns: np.ndarray = valid_grp["timestamp"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
         # Deduplicate exact identical timestamps keeping first valid sensor row
-        keep_unique = np.concatenate([[True], np.diff(ts_ns) > 0])
+        keep_unique: np.ndarray = np.concatenate([[True], np.diff(ts_ns) > 0])
         if not np.all(keep_unique):
-            valid_grp = valid_grp.iloc[keep_unique]
+            valid_grp = valid_grp.loc[keep_unique]
             ts_ns = ts_ns[keep_unique]
         n = len(ts_ns)
         if n < 8:
@@ -335,10 +335,10 @@ def extract_backward_causal_multihorizon_bundle(
         feat_cols = [valid_grp["glucose_mgdl"].to_numpy(dtype=np.float64)] + [
             valid_grp[c].to_numpy(dtype=np.float64) for c in exo_cols
         ]
-        feat_mat = np.stack(feat_cols, axis=1)  # (N_valid, 7)
-        finite_row = np.all(np.isfinite(feat_mat), axis=1)
+        feat_mat: np.ndarray = np.stack(feat_cols, axis=1)  # (N_valid, 7)
+        finite_row: np.ndarray = np.all(np.isfinite(feat_mat), axis=1)
         if not np.all(finite_row):
-            valid_grp = valid_grp.iloc[finite_row]
+            valid_grp = valid_grp.loc[finite_row]
             ts_ns = ts_ns[finite_row]
             feat_mat = feat_mat[finite_row]
             n = len(ts_ns)
@@ -770,8 +770,8 @@ def load_t1d_uom_multivariate_dataset(
 
         # Garmin Activity Alignment — Strictly End-of-Block Causal (`obs_ns = start_ts + duration_s`)!
         act_path = act_dir / f"UoMActivity{sub_num}.csv"
-        trailing_30m_steps = np.zeros(len(ts_ns), dtype=np.float64)
-        trailing_30m_met = np.ones(len(ts_ns), dtype=np.float64)
+        trailing_30m_steps: np.ndarray = np.zeros(len(ts_ns), dtype=np.float64)
+        trailing_30m_met: np.ndarray = np.ones(len(ts_ns), dtype=np.float64)
         n_act_blocks = 0
         if act_path.exists():
             adf = pd.read_csv(act_path)
@@ -960,11 +960,11 @@ def load_pedap_pediatric_dataset(
         if len(sub) < 36:
             continue
 
-        ts_ns = sub["ts"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+        ts_ns: np.ndarray = sub["ts"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
         if max_span_ns is not None and (ts_ns[-1] - ts_ns[0]) > max_span_ns:
             cutoff_ns = int(ts_ns[0]) + max_span_ns
-            keep_m = ts_ns <= cutoff_ns
-            sub = sub.iloc[keep_m].reset_index(drop=True)
+            keep_m: np.ndarray = ts_ns <= cutoff_ns
+            sub = sub.loc[keep_m].reset_index(drop=True)
             ts_ns = ts_ns[keep_m]
             if len(ts_ns) < 36:
                 continue
@@ -978,8 +978,8 @@ def load_pedap_pediatric_dataset(
         flags = np.where(is_valid, "ok", "out_of_physiological_bounds")
 
         # Basal events for toddler
-        b_ts_arr = np.empty(0, dtype=np.int64)
-        b_rate_arr = np.empty(0, dtype=np.float64)
+        b_ts_arr: np.ndarray = np.empty(0, dtype=np.int64)
+        b_rate_arr: np.ndarray = np.empty(0, dtype=np.float64)
         if ptid_int in basal_by_pt:
             bdf = basal_by_pt[ptid_int]
             bts = pd.to_datetime(bdf["DeviceDtTm"], format="%m/%d/%Y %I:%M:%S %p", errors="coerce")
@@ -993,11 +993,11 @@ def load_pedap_pediatric_dataset(
                 b_rate_arr = b_r_raw[in_win]
 
         # Bolus & Carb events for toddler
-        bol_ts_arr = np.empty(0, dtype=np.int64)
-        bol_u_arr = np.empty(0, dtype=np.float64)
-        bol_dur_arr = np.empty(0, dtype=np.float64)
-        m_ts_arr = np.empty(0, dtype=np.int64)
-        m_g_arr = np.empty(0, dtype=np.float64)
+        bol_ts_arr: np.ndarray = np.empty(0, dtype=np.int64)
+        bol_u_arr: np.ndarray = np.empty(0, dtype=np.float64)
+        bol_dur_arr: np.ndarray = np.empty(0, dtype=np.float64)
+        m_ts_arr: np.ndarray = np.empty(0, dtype=np.int64)
+        m_g_arr: np.ndarray = np.empty(0, dtype=np.float64)
         if ptid_int in bol_by_pt:
             boldf = bol_by_pt[ptid_int]
             bts = pd.to_datetime(boldf["DeviceDtTm"], format="%m/%d/%Y %I:%M:%S %p", errors="coerce")
@@ -1006,10 +1006,10 @@ def load_pedap_pediatric_dataset(
             bdur = pd.to_numeric(boldf["Duration"], errors="coerce").fillna(0.0)
             ok_e = bts.notna()
             if np.any(ok_e):
-                e_ts = bts[ok_e].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-                e_u = bu[ok_e].to_numpy(dtype=np.float64)
-                e_c = bc[ok_e].to_numpy(dtype=np.float64)
-                e_d = bdur[ok_e].to_numpy(dtype=np.float64)
+                e_ts: np.ndarray = bts[ok_e].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+                e_u: np.ndarray = bu[ok_e].to_numpy(dtype=np.float64)
+                e_c: np.ndarray = bc[ok_e].to_numpy(dtype=np.float64)
+                e_d: np.ndarray = bdur[ok_e].to_numpy(dtype=np.float64)
                 in_win = (e_ts >= t_min_ns) & (e_ts <= t_max_ns)
                 e_ts, e_u, e_c, e_d = e_ts[in_win], e_u[in_win], e_c[in_win], e_d[in_win]
                 bm = e_u > 0.0
@@ -1172,11 +1172,12 @@ def extract_aide_t1d_sensor_wear_eval_bundle(
         if len(sub) < 32:
             continue
 
-        ts_ns = sub["ts"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-        if (ts_ns[-1] - ts_ns[0]) > max_span_ns:
-            keep = ts_ns <= (int(ts_ns[0]) + max_span_ns)
-            sub = sub.iloc[keep].reset_index(drop=True)
-            ts_ns = ts_ns[keep]
+        ts_ns_aide: np.ndarray = sub["ts"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+        if (ts_ns_aide[-1] - ts_ns_aide[0]) > max_span_ns:
+            keep: np.ndarray = ts_ns_aide <= (int(ts_ns_aide[0]) + max_span_ns)
+            sub = sub.loc[keep].reset_index(drop=True)
+            ts_ns_aide = ts_ns_aide[keep]
+        ts_ns = ts_ns_aide
 
         gv_arr = sub["gv"].to_numpy(dtype=np.float64)
         tt_arr = sub["tt"].to_numpy(dtype=np.float64)

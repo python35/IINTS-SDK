@@ -420,8 +420,8 @@ def _parse_single_shanghai_excel(
     is_anchor_5m = np.zeros(n_grid, dtype=bool)
     csii_basal_events = np.full(n_grid, np.nan, dtype=np.float64)
     mdi_iv_basal_5m = np.zeros(n_grid, dtype=np.float64)
-    bolus_5m = np.zeros(n_grid, dtype=np.float64)
-    carbs_5m = np.zeros(n_grid, dtype=np.float64)
+    bolus_5m: np.ndarray = np.zeros(n_grid, dtype=np.float64)
+    carbs_5m: np.ndarray = np.zeros(n_grid, dtype=np.float64)
 
     has_csii = False
     has_mdi = False
