@@ -1,20 +1,23 @@
 # IINTS-AF app: wat doet alles?
 
-**Een Nederlandstalige wegwijzer voor Research Workbench beta 0.2.14 / SDK 1.5.37.**
-De Engelse namen staan erbij zodat je de knoppen letterlijk kunt terugvinden.
-Deze uitleg is gecontroleerd tegen de schermen en knoppen in de Tauri-code.
-Het is geen bewijs dat iedere externe tool op jouw computer is geïnstalleerd.
+**Een Nederlandstalige wegwijzer voor Research Workbench beta `0.2.17` / Python SDK `v1.5.40`.**
+De Engelse namen staan erbij zodat je elke knop letterlijk kunt terugvinden.
+Alle schermafbeeldingen op deze pagina zijn rechtstreeks gemaakt met de echte **Research Workbench `0.2.17`** en **SDK `v1.5.40`**.
+
+<div class="doc-notice">
+  <strong>Pre-klinische onderzoekssoftware:</strong> Alles in deze app gaat over simulatie, verificatie en onderwijs. IINTS-AF is <strong>geen medisch hulpmiddel</strong> en mag nooit worden gebruikt voor insulinedosering, diagnoses of behandelbeslissingen.
+</div>
 
 ## Begin hier: je hoeft niet alles te gebruiken
 
 De app is een gereedschapskist, geen checklist die je helemaal moet afwerken.
 Voor een gewone simulatie heb je maar drie schermen nodig:
 
-**Overview → Run protocols → Inspect results.**
+**Overview → New experiment → Results & insights.**
 
 - **Overview:** kan de software op deze computer werken?
-- **Run protocols:** welk experiment wil ik uitvoeren?
-- **Inspect results:** wat kwam eruit?
+- **New experiment:** welk experiment wil ik uitvoeren?
+- **Results & insights:** wat kwam eruit?
 
 **Local AI review** is optioneel. **Research tools** en **Foundation AI & Visualizer**
 zijn aparte, geavanceerde onderzoeksonderdelen. Laat die eerst gerust met rust.
@@ -29,33 +32,47 @@ Ze hoeven niet gebruikt te worden om een normale run of een PDF te krijgen.
 1. Open **Overview** en klik **Run diagnostics**. De Python-engine moet beschikbaar zijn.
 2. Ontbreekt die? Ga naar **Settings → Install or update Python SDK**. Wacht tot
    de installatie klaar is en klik **Refresh versions**.
-3. Ga naar **Run protocols**. Kies **Booth meal-response demo** voor een korte oefenrun.
+3. Ga naar **New experiment**. Kies **Booth meal-response demo** voor een korte oefenrun.
 4. Kies met **Choose folder...** een map. Laat **Seed** op `42` staan.
 5. Laat **Prepare data checks and reproducibility files** aan. Laat **Add local AI review** eerst uit.
 6. Klik **Run and prepare results** en wacht tot de voorbereiding klaar is.
-7. Bekijk in **Inspect results** de glucosegrafiek, samenvatting en **PDF report**.
+7. Bekijk in **Results & insights** de glucosegrafiek, samenvatting, 5-Band TIR / GRI en **PDF report**.
 
 Klaar. Je hebt hiervoor geen eiwitstructuur, genetische variant, FMU of getraind AI-model nodig.
 De maaltijd-demo is een stressvoorbeeld: glucose buiten de referentieband is niet automatisch een softwarefout.
 
-![Resultaten na een echte gesimuleerde oefenrun](assets/workbench/automatic/03-results.png)
+<figure class="doc-shot" markdown="1">
+
+![Resultaten na een echte gesimuleerde run in Research Workbench 0.2.17](assets/workbench/v0217/03-results-trajectory.png)
+
+<figcaption><strong>Results &amp; insights.</strong> Volledige samenvattende metrieken (Duration, Mean, CV, TIR, TBR, TAR) en directe glucosecurve uit <code>results.csv</code>.</figcaption>
+</figure>
 
 ## Welk scherm heb ik nodig?
 
 | Ik wil... | Scherm | Eerst nodig? |
 | --- | --- | --- |
 | Controleren of alles klaarstaat | Overview | Ja |
-| Een virtueel experiment starten | Run protocols | Ja |
-| Grafieken, getallen en rapporten lezen | Inspect results | Ja |
-| Vastleggen hoe een resultaat gemaakt is | Reproducibility | Voor deelbaar onderzoek |
-| Een lokale AI om uitleg vragen | Local AI review | Nee |
+| Een virtueel experiment starten (7 protocollen) | New experiment | Ja |
+| Grafieken, 5-Band TIR, GRI en rapporten lezen | Results & insights | Ja |
+| Vastleggen hoe een resultaat gemaakt is (RO-Crate) | Reproducibility | Voor deelbaar onderzoek |
+| `<2 KB INT8` glucosevoorspellers testen | Forecasting lab | Voor forecasting-onderzoek |
+| Berekeningen uitbesteden aan een NVIDIA Jetson | Remote Jetson | Alleen met Jetson / Tailscale SSH |
+| Een lokale AI (MedGemma 2 / Ollama) om uitleg vragen | Local AI review | Nee (optioneel) |
 | Een model met glucosepatronen trainen | Foundation AI & Visualizer | Alleen voor AI-onderzoek |
 | Bestaand bewijs in een dossier verzamelen | Scientific Portfolio | Alleen voor een dossier |
-| Eiwitten of externe rekenmodellen onderzoeken | Research tools | Alleen voor een specifieke onderzoeksvraag |
+| Eiwitten (AlphaFold 3D) of externe modellen onderzoeken | Research tools | Alleen voor een specifieke onderzoeksvraag |
 | Wetenschappelijke databanken vinden | Evidence sources | Als je bronnen zoekt |
 | Mappen, AI-voorkeuren en updates regelen | Settings | Bij eerste gebruik en onderhoud |
 
 ## 1. Overview — staat de werkbank klaar?
+
+<figure class="doc-shot" markdown="1">
+
+![Overview-scherm van Research Workbench 0.2.17](assets/workbench/v0217/01-overview.png)
+
+<figcaption><strong>Overview (v0.2.17 / SDK 1.5.40).</strong> Startscherm met actieve SDK-versie, aantal protocollen, opgeslagen runs en directe snelkoppelingen.</figcaption>
+</figure>
 
 Dit is je startscherm. Het rekent nog geen patiënt door.
 
@@ -73,13 +90,20 @@ Dit is je startscherm. Het rekent nog geen patiënt door.
 bedieningspaneel; de Python SDK doet de simulatie. Een ontbrekende optionele tool
 zoals COPASI hoeft een gewone simulatie niet tegen te houden.
 
-## 2. Run protocols — kies je experiment
+## 2. New experiment — kies je experiment
 
-Een **protocol** is een vooraf ingestelde proef: bijvoorbeeld een maaltijd of een
-nachtelijk risicoscenario. Je hoeft de instellingen niet helemaal zelf op te bouwen.
+<figure class="doc-shot" markdown="1">
+
+![Protocolkeuze in Research Workbench 0.2.17](assets/workbench/v0217/02-new-experiment.png)
+
+<figcaption><strong>New experiment.</strong> Kies een protocol (zoals <strong>NextGen v3 AID + Guard C (Full Day)</strong> of <strong>EUCYS experiment run</strong>), stel de outputmap en seed in, en start de automatische voorbereiding.</figcaption>
+</figure>
+
+Een **protocol** is een vooraf ingestelde proef: bijvoorbeeld een volledige dag met de NextGen v3 AID-regelaar en Guard C, een maaltijdstresstest of een nachtelijk risicoscenario. Je hoeft de instellingen niet helemaal zelf op te bouwen.
 
 | Protocol | Waarvoor bedoeld? |
 | --- | --- |
+| **NextGen v3 AID + Guard C (Full Day)** | Volledige dag met het causaal geharde v3-algoritme en deterministische Guard C-veiligheidsbewaking. |
 | **Booth meal-response demo** | Kort kennismaken met een maaltijdreactie en de interface. |
 | **Reference baseline day** | Een basisrun om simulatie en rapportage te bekijken; geen klinische gouden standaard. |
 | **Doctor safety discussion** | Een gesimuleerde nachtelijke uitdaging bespreken met een deskundige. |
@@ -104,7 +128,7 @@ nachtelijk risicoscenario. Je hoeft de instellingen niet helemaal zelf op te bou
 **Run history** is je geschiedenis binnen de gekozen map. Een andere map kan dus
 ook een andere of lege geschiedenis hebben. Opnieuw openen is iets anders dan opnieuw rekenen.
 
-## 3. Inspect results — begrijp de uitkomst
+## 3. Results & insights — begrijp de uitkomst
 
 Lees eerst de **glucosegrafiek**, dan de **samenvattende getallen**. De technische
 tabel is vooral handig wanneer je iets wilt uitzoeken, niet als eerste stap.
@@ -149,6 +173,17 @@ De samenvatting gebruikt de volledige CSV. De zichtbare tabel en grafiek kunnen
 begrensde previews zijn. Een groene referentieband is geen bewijs dat de hele run
 realistisch is. Evenmin bewijst een veiligheidsmelding dat een echte hypo voorkomen werd.
 
+### Visueel overzicht: Consensus 5-Band TIR, GRI (Zone A–E) & MedGemma 2 briefing
+
+Elke geladen run toont ook een interactieve visuele samenvatting met de internationale **Consensus 5-Band TIR** (`<54`, `54–69`, `70–180`, `181–250`, `>250 mg/dL`), de **Glycemia Risk Index (GRI Zone A–E)**, **LBGI / HBGI / GMI**, aanklikbare gebeurtenis-chips en een 100%-gecontroleerde deterministische of lokale **MedGemma 2 / Ollama** toelichting.
+
+<figure class="doc-shot" markdown="1">
+
+![Consensus 5-band TIR, Glycemia Risk Index en MedGemma 2 samenvatting](assets/workbench/v0217/04-medgemma-digest.png)
+
+<figcaption><strong>Visueel overzicht.</strong> Alle getallen komen rechtstreeks uit de deterministische Python SDK; de tekstuele samenvatting wordt automatisch geaudit (<code>Numeric audit: 100% grounded</code>) zodat een taalmodel geen cijfers kan verzinnen.</figcaption>
+</figure>
+
 ### Diagram en Physiology map: twee manieren om hetzelfde model te lezen
 
 - **Diagram:** de gedetailleerde rekenblokken en verbindingen van het model.
@@ -161,7 +196,12 @@ realistisch is. Evenmin bewijst een veiligheidsmelding dat een echte hypo voorko
 - Klik een blok voor de waarden en vergelijking. **All recorded flow values at
   this time** toont de volledige beschikbare lijst voor dat tijdstip.
 
-![De eenvoudige modelkaart, niet een anatomische reconstructie](assets/workbench/automatic/06-physiology-map.png)
+<figure class="doc-shot" markdown="1">
+
+![De eenvoudige modelkaart in Research Workbench 0.2.17, niet een anatomische reconstructie](assets/workbench/v0217/05-physiology-map.png)
+
+<figcaption><strong>Physiology map (470 min).</strong> Geregistreerde modelstromen (maaltijdopname, endogene productie, plasma glucose/insuline, subcutaan insulinedepot en opname).</figcaption>
+</figure>
 
 | Blok | Wat stelt het voor? | Wat is het niet? |
 | --- | --- | --- |
@@ -187,6 +227,13 @@ hier een datacontractlabel, geen klinische validatie. Deel nooit de private sleu
 
 ## 4. Reproducibility — hoe kan iemand je werk controleren?
 
+<figure class="doc-shot" markdown="1">
+
+![Reproducibility-scherm in Research Workbench 0.2.17](assets/workbench/v0217/08-reproducibility.png)
+
+<figcaption><strong>Reproducibility.</strong> Maak lokaal een FAIR RO-Crate onderzoekspakket aan met SHA-256 checksums, auteur, ORCID en licentie — zonder automatische uploads.</figcaption>
+</figure>
+
 Dit scherm maakt een pakket dat vastlegt **welke bestanden en instellingen bij je
 experiment horen**. Met automatische voorbereiding bestaat al een basispakket.
 Je kunt hier de onderzoeker- en licentiegegevens aanvullen.
@@ -208,7 +255,25 @@ Een **checksum/hash** is een digitale vingerafdruk van een bestand. Een **audit*
 is een controleverslag. Beide helpen bij traceerbaarheid, maar vervangen geen
 wetenschappelijke beoordeling of toestemming om patiëntdata te delen.
 
-## 5. Local AI review — uitleg vragen, niet opnieuw rekenen
+## 5. Forecasting Lab & Remote Jetson (nieuw in 0.2.17)
+
+<div class="doc-shot-grid" markdown="1">
+<figure class="doc-shot" markdown="1">
+
+![Forecasting lab in Research Workbench 0.2.17](assets/workbench/v0217/06-forecasting-lab.png)
+
+<figcaption><strong>Forecasting lab.</strong> Vergelijk meerstaps-voorspellingen (+15/+30/+60/+90 min) met conformal onzekerheidsbanden, <code>3,196 B</code> INT8 geheugengebruik en <code>42.6 µs</code> Rust-inferentie.</figcaption>
+</figure>
+
+<figure class="doc-shot" markdown="1">
+
+![Remote Jetson Orin Nano scherm in Research Workbench 0.2.17](assets/workbench/v0217/07-remote-jetson.png)
+
+<figcaption><strong>Remote Jetson.</strong> Verbind veilig via Tailscale SSH met een NVIDIA Jetson Orin Nano, bekijk live CUDA/RAM-telemetrie en stuur tijdinterval-experimenten aan. Zie ook de <a href="../REMOTE_JETSON_TAURI_NL/">Remote Jetson handleiding</a>.</figcaption>
+</figure>
+</div>
+
+## 6. Local AI review — uitleg vragen, niet opnieuw rekenen
 
 Gebruik dit als je hulp wilt bij het lezen van een **al geladen resultaat**.
 Het is een taalmodel voor toelichting, niet automatisch het model dat glucose voorspelt.
@@ -231,7 +296,7 @@ tekst. De app kan onbewezen getallen of behandeladvies wegfilteren; soms blijft 
 weinig tekst over. Dat is geen reden om de filters uit te zetten of de AI boven de
 CSV te vertrouwen. De AI certificeert je resultaten niet.
 
-## 6. Foundation AI & Visualizer — geavanceerd glucose-AI-onderzoek
+## 7. Foundation AI & Visualizer — geavanceerd glucose-AI-onderzoek
 
 **Overslaan als je alleen een simulatie wilt draaien.** Dit onderdeel leert patronen
 uit CGM-data. De GlucoFM-methodereproductie is een eigen implementatie; het is niet
@@ -265,7 +330,7 @@ automatisch het officiële Google-model met officiële gewichten.
 vensters in training en test kunnen een te mooi resultaat geven. Lang trainen alleen
 bewijst dus niet dat je model nieuwe patiënten goed voorspelt.
 
-## 7. Scientific Portfolio — een dossier van bestaand bewijs
+## 8. Scientific Portfolio — een dossier van bestaand bewijs
 
 | Veld of knop | Betekenis |
 | --- | --- |
@@ -278,13 +343,20 @@ bewijst dus niet dat je model nieuwe patiënten goed voorspelt.
 Controleer figuurbijschriften, bronnen en ontbrekende stukken voordat je dit aan een
 jury geeft. Een fraai dossier is niet hetzelfde als een gevalideerd resultaat.
 
-## 8. Research tools — losse specialistische gereedschappen
+## 9. Research tools — losse specialistische gereedschappen
 
 **Kies hier alleen een onderdeel als je weet welke onderzoeksvraag je ermee wilt
 beantwoorden.** Een eiwit bekijken verandert niet vanzelf de glucoseberekening.
 De sprongknoppen binnen dit scherm helpen je naar het gewenste onderdeel te gaan.
 
 ### A. Eiwitten bekijken: AlphaFold en de 3D-viewer
+
+<figure class="doc-shot" markdown="1">
+
+![Interactieve 3D AlphaFold viewer in Research Workbench 0.2.17](assets/workbench/v0217/09-research-biology.png)
+
+<figcaption><strong>Research tools — AlphaFold 3D.</strong> Draaibare C-alpha eiwitruggengraat ingekleurd op AlphaFold pLDDT-betrouwbaarheid — naast losse SBML-, COPASI-, CellML-, FMI- en BindingDB-labs.</figcaption>
+</figure>
 
 Doel: een voorspelde eiwitstructuur onderzoeken of illustreren.
 
@@ -382,7 +454,7 @@ niet hetzelfde als het vertrouwen en uitvoeren. Voer geen onbekende FMU zomaar u
 Bindingsmetingen zoals Ki, Kd en IC50 zijn bovendien niet onderling uitwisselbaar
 of rechtstreeks een modelparameter voor glucose.
 
-## 9. Evidence sources — waar komt kennis vandaan?
+## 10. Evidence sources — waar komt kennis vandaan?
 
 Dit is de bronnenkast, niet de simulator.
 
@@ -398,7 +470,7 @@ Dit is de bronnenkast, niet de simulator.
 deel bestaat. **Portal only** = een link. **Planned** = nog niet beschikbaar.
 Geen van deze labels betekent dat de bron jouw simulatie heeft gevalideerd.
 
-## 10. Settings — voorkeuren en onderhoud
+## 11. Settings — voorkeuren en onderhoud
 
 | Veld of knop | Betekenis |
 | --- | --- |
@@ -419,10 +491,7 @@ Geen van deze labels betekent dat de bron jouw simulatie heeft gevalideerd.
 | **User guide / Installation guide / SDK documentation / IINTS website** | Opent respectievelijk de handleiding, installatiehulp, volledige docs of projectsite. |
 
 **App en SDK zijn twee verschillende dingen.** Een app-update vernieuwt de
-interface; een SDK-update vernieuwt de Python-rekenlaag. Voor de nieuwe automatische
-voorbereiding gebruik je app 0.2.14 met SDK 1.5.37 of nieuwer. Normaal hoef je bij een
-app-update geen nieuwe DMG of EXE zelf te downloaden. Een OS-toestemmingsmelding kan
-wel voorkomen. Een eerdere PySide-app heeft niet dezelfde updater als Tauri.
+interface; een SDK-update vernieuwt de Python-rekenlaag. Voor de nieuwe 5-Band TIR / GRI-samenvatting, MedGemma 2 briefings, Forecasting Lab, Remote Jetson en automatische voorbereiding gebruik je **app `0.2.17`** met **SDK `1.5.40`** of nieuwer. Normaal hoef je bij een app-update geen nieuwe DMG of EXE zelf te downloaden. Een OS-toestemmingsmelding kan wel voorkomen. Een eerdere PySide-app heeft niet dezelfde updater als Tauri.
 
 ## Welke bestanden moet ik onthouden?
 
@@ -486,7 +555,7 @@ training, modeldownload of externe analyse kan langer duren dan een normale run.
 
 ## Mijn advies: werk in drie niveaus
 
-**Niveau 1 — leren gebruiken:** Overview, een korte run en Inspect results.
+**Niveau 1 — leren gebruiken:** Overview, een korte run via New experiment en Results & insights.
 Stop hier totdat je begrijpt welke curve en welke bestanden je krijgt.
 
 **Niveau 2 — onderzoek vastleggen:** voeg Reproducibility en eventueel Local AI

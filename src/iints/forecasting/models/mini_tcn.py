@@ -368,11 +368,11 @@ class MiniGlucoseTCNPredictor(WindowForecaster):
             g_ref = ref_arr[:, :, 0] if ref_arr.ndim == 3 else ref_arr
             y_ref = self._coerce_targets_2d(clean_reference_y, len(ref_arr))
             self.scaler.fit(g_ref)
-            self.step_scale = float(max(1.0, np.std(np.diff(g_ref, axis=1)))) if g_ref.shape[1] >= 2 else 5.0
+            self.step_scale = max(1.0, float(np.std(np.diff(g_ref, axis=1)))) if g_ref.shape[1] >= 2 else 5.0
             self.delta_scales = np.maximum(1.0, np.std(y_ref - g_ref[:, -1:], axis=0))
         else:
             self.scaler.fit(g_tr)
-            self.step_scale = float(max(1.0, np.std(np.diff(g_tr, axis=1)))) if g_tr.shape[1] >= 2 else 5.0
+            self.step_scale = max(1.0, float(np.std(np.diff(g_tr, axis=1)))) if g_tr.shape[1] >= 2 else 5.0
             self.delta_scales = np.maximum(1.0, np.std(y_tr - g_tr[:, -1:], axis=0))
 
         deltas_tr = y_tr - g_tr[:, -1:]

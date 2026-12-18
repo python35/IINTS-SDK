@@ -1,10 +1,13 @@
-# Updating The SDK
+# Updating The SDK & Desktop App
 
-Use this guide when you already have IINTS installed and want to move to the latest release cleanly.
+IINTS-AF separates the **desktop interface** from the **Python scientific engine** so a UI update never silently changes simulation or forecasting versions during a study.
 
-If you are not sure which folder you should be in, read [Installation And Paths](INSTALLATION.md) first.
+| Component | Current release | How to update |
+| --- | --- | --- |
+| **Python SDK (`iints-sdk-python35`)** | `v1.5.40` | CLI: `iints update` · Workbench: **Settings → Install or update Python SDK** |
+| **Research Workbench (Tauri desktop app)** | `beta 0.2.17` | Workbench: **Settings → Check for app update → Install update & restart** |
 
-This page assumes the full workstation install. If you are updating a Raspberry Pi or UNO Q runtime, substitute `iints-sdk-python35[edge,mdmp]` instead.
+If you are not sure which folder or virtual environment you should be in, read [Installation](INSTALLATION.md) first. On Raspberry Pi or UNO Q runtimes, substitute `iints-sdk-python35[edge,mdmp]` for `[full,mdmp]`.
 
 ## Fast path: `iints update`
 
@@ -139,7 +142,7 @@ iints --help
 If you want a reproducible environment for a paper, demo, or audit, you can still pin an exact version explicitly, for example:
 
 ```bash
-python -m pip install -U "iints-sdk-python35[full,mdmp]==1.5.34"
+python -m pip install -U "iints-sdk-python35[full,mdmp]==1.5.40"
 ```
 
 ## If you installed from source

@@ -404,7 +404,7 @@ iints jetson endurance export --output-dir results/jetson_research_day --output 
 ```bash
 iints edge doctor
 iints edge quickstart --board raspberry_pi --output-dir iints_pi_demo
-iints edge deploy --host raspberrypi.local --user rune --local-output-dir iints_pi_demo
+iints edge deploy --host raspberrypi.local --user <pi-user> --local-output-dir iints_pi_demo
 ```
 
 Maker Faire style:
@@ -436,8 +436,9 @@ iints pump bench-test \
 
 iints pump upload \
   --bundle-dir bundles/pico_bench_bundle \
-  --drive /Volumes/CIRCUITPY \
-  --i-understand-bench-only
+  --mount-dir /path/to/CIRCUITPY \
+  --bench-only-confirm "I understand this is bench-only and not for human use" \
+  --write
 ```
 
 ## FPGA Safety-Core Workflow

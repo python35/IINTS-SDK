@@ -1,133 +1,53 @@
-# Workflow Hub
+# Workflow Hub (How-To Guides)
 
-Every IINTS-AF workflow should make four things clear: **input, command, output, and review rule**.
+Task-oriented guides for running experiments, validating data, reviewing results with local AI, packaging academic evidence, and bench-testing hardware. Every workflow separates **input, deterministic execution, output artifacts, and review rules**.
 
-Choose the workflow that matches your question. Do not enable every feature simply because it is available.
+## Core Research Guides
 
-## Simulation
+<div class="doc-dir">
+  <a class="doc-dir__item" href="../GETTING_STARTED/">
+    <span class="doc-dir__title">Run a Controlled Simulation</span>
+    <span class="doc-dir__desc">Compare candidate algorithms across explicit virtual patients, meal scenarios, and random seeds.</span>
+  </a>
+  <a class="doc-dir__item" href="../STUDY_ANALYSIS/">
+    <span class="doc-dir__title">Aggregate &amp; Compare Studies</span>
+    <span class="doc-dir__desc">Index multiple immutable run bundles into study-level tables without losing provenance.</span>
+  </a>
+  <a class="doc-dir__item" href="../MDMP_QUICKSTART/">
+    <span class="doc-dir__title">Certify Data with MDMP</span>
+    <span class="doc-dir__desc">Check CSV schema, units, and completeness against signed data contracts.</span>
+  </a>
+  <a class="doc-dir__item" href="../AI_ASSISTANT/">
+    <span class="doc-dir__title">Review Runs with Local AI (MedGemma 2 / Ollama)</span>
+    <span class="doc-dir__desc">Generate advisory explanations protected by numeric-grounding and policy filters.</span>
+  </a>
+  <a class="doc-dir__item" href="../ACADEMIC_RESEARCH_WORKBENCH/">
+    <span class="doc-dir__title">Export FAIR RO-Crate &amp; Evidence Bundles</span>
+    <span class="doc-dir__desc">Package SHA-256 checksums, RO-Crate metadata, source snapshots, and audit checklists.</span>
+  </a>
+  <a class="doc-dir__item" href="../HARDWARE/">
+    <span class="doc-dir__title">Run Hardware &amp; Edge Workflows</span>
+    <span class="doc-dir__desc">Offload training to NVIDIA Jetson Orin Nano or bench-test on Raspberry Pi, Pico, UNO Q, and FPGA.</span>
+  </a>
+</div>
 
-**Question:** How does a candidate algorithm behave for a controlled virtual patient and scenario?
+## Choose By Question
 
-**Start:** [Complete First Workflow](GETTING_STARTED.md)
-
-**Output:** time series, report, metadata, manifest, and optional audit/validation files.
-
-**Review rule:** confirm the experiment settings and raw time series before interpreting summary metrics.
-
-## Algorithm Or Scenario Study
-
-**Question:** Does one controlled change alter outcomes across seeds, patients, or scenarios?
-
-**Start:** [Scientific Workflow](SCIENTIFIC_WORKFLOW.md)
-
-**Output:** protocol, study runs, aggregate metrics, comparisons, figures, and exclusions.
-
-**Review rule:** predefine the comparison and preserve failed runs.
-
-## Data Certification
-
-**Question:** Does a CSV satisfy an explicit schema and quality contract?
-
-**Start:** [Certification Quickstart](MDMP_QUICKSTART.md)
-
-**Output:** certification JSON, grade, validation details, optional dashboard, and integrity artifacts.
-
-**Review rule:** certification reports checks performed; it does not establish clinical fitness or remove bias.
-
-## Local AI Review
-
-**Question:** Can a local model explain or challenge a completed, validated run?
-
-**Start:** [AI Assistant](AI_ASSISTANT.md)
-
-**Output:** review notes or a structured explanation linked to prepared evidence.
-
-**Review rule:** verify every number and causal claim against deterministic artifacts.
-
-## Glucose Forecast Research
-
-**Question:** How accurately and plausibly can a model forecast future glucose at defined horizons?
-
-**Start:** [Glucose Forecast Model](GLUCOSE_MODEL.md)
-
-**Output:** checkpoint, resolved configuration, split manifest, horizon metrics, hypo-detection metrics, violation metrics, and model card.
-
-**Review rule:** prevent subject leakage and report horizon-specific performance, uncertainty, and physiological violations.
-
-## Mechanistic Reference Model
-
-**Question:** Does an independent published or externally supplied equation model reproduce, challenge, or clarify one IINTS physiological assumption?
-
-**Start:** [Mechanistic Reference Models](MECHANISTIC_REFERENCE_MODELS.md)
-
-**Output:** SBML structural summary, exact model hash, independent time-course CSV, execution manifest, and review report.
-
-**Review rule:** verify source, licence, model population, units, variables, and mappings before comparing outputs; never calibrate IINTS silently.
-
-## Cross-scale Reference Evidence
-
-**Question:** Which assumptions remain stable when challenged by sensitivity analysis, independent CellML validation, a device-physics FMU, or measured binding assays?
-
-**Start:** [Cross-scale Reference Labs](CROSS_SCALE_REFERENCE_LABS.md)
-
-**Output:** model inspections, exact hashes, engine logs, optional time-course CSVs, affinity records, manifests, and reviewer notes.
-
-**Review rule:** keep structural confidence, assay affinity, dynamic physiology, physical-device behaviour, and clinical outcomes separate; never execute an untrusted FMU.
-
-## Results Management
-
-**Question:** How can many completed runs be indexed and compared without losing provenance?
-
-**Start:** [Study Analysis](STUDY_ANALYSIS.md)
-
-**Output:** run index, aggregate tables, study summaries, and evidence-ready exports.
-
-**Review rule:** keep immutable source run bundles and derive summaries from them.
-
-## Reports And Public Evidence
-
-**Question:** How can a completed experiment be communicated without hiding assumptions?
-
-**Start:** [Research Evidence Bundle](EVIDENCE_BUNDLE.md)
-
-**Output:** copied manifests, run cards, model/data context, figures, and a public file index.
-
-**Review rule:** include limitations, intended use, sources, and failed or excluded results.
-
-## Academic Reproducibility Package
-
-**Question:** Can another researcher identify and verify the exact files, software revision, settings, seed, and references behind one completed run?
-
-**Start:** [Academic Research Workbench](ACADEMIC_RESEARCH_WORKBENCH.md)
-
-**Output:** RO-Crate JSON-LD, SHA-256 artifact inventory, reproducibility audit, source-registry snapshot, and review guide.
-
-**Review rule:** resolve audit findings and complete privacy, licence, and claim-level source review before sharing.
-
-## Desktop Workflow
-
-**Question:** Can the same SDK operations be used through a graphical workbench?
-
-**Start:** [Desktop App](DESKTOP_APP.md)
-
-**Output:** normal SDK run bundles. The app is a shell; it does not define separate scientific behavior.
-
-**Review rule:** keep the output folder and command-equivalent settings available for reproducibility.
-
-## Hardware Workflow
-
-**Question:** How does SDK logic behave on a bench device or edge computer?
-
-**Start:** [Hardware Hub](HARDWARE.md)
-
-**Output:** device diagnostics, transport logs, timing measurements, comparison artifacts, or bench reports.
-
-**Review rule:** no real patient connection or insulin delivery; document hardware, firmware, transport, and timing.
+| Research question | Start here | Primary outputs | Review rule |
+| --- | --- | --- | --- |
+| How does a candidate algorithm behave on a controlled scenario? | [Complete First Workflow](GETTING_STARTED.md) | `results.csv`, `report.pdf`, `run_manifest.json` | Confirm patient settings and raw trace before citing summary metrics. |
+| Does a CSV satisfy an explicit schema and data-quality contract? | [MDMP Quickstart](MDMP_QUICKSTART.md) | Signed certificate JSON, grade report, public key | Certification audits data-contract checks, not clinical safety. |
+| Can a local LLM summarize or challenge a completed run? | [AI Assistant &amp; MedGemma](AI_ASSISTANT.md) | Filtered `local_ai_review.md` and JSON | Verify every number against deterministic SDK metrics; see [AI Safety Gates](LOCAL_AI_SAFETY_GATES.md). |
+| How accurately does a model forecast glucose across cohorts? | [Glucose Forecast Model](GLUCOSE_MODEL.md) | Split manifest, horizon RMSE, hypo metrics, model card | Enforce subject-separated splits and report physiological violations. |
+| Does an independent SBML, CellML, COPASI, or FMU model agree? | [Cross-Scale Reference Labs](CROSS_SCALE_REFERENCE_LABS.md) | Hash manifest, independent CSV, review report | Keep external units and assumptions separate; never execute untrusted FMUs. |
+| How can another reviewer reproduce one completed run? | [Academic Research Workbench](ACADEMIC_RESEARCH_WORKBENCH.md) | `ro-crate-metadata.json`, SHA-256 hashes, audit | Resolve open audit flags and licence checks before publication. |
+| How do I run the exact same workflows visually? | [Desktop App (0.2.17)](DESKTOP_APP.md) | Standard SDK run bundles | Preserve the output directory and seed for command-level equivalence. |
+| How does the firmware or forecaster behave on edge hardware? | [Hardware Hub](HARDWARE.md) | Diagnostics, latency timings, transport logs | Bench-only operation; document hardware revision, firmware, and transport. |
 
 ## Quick Command Map
 
 ```bash
-iints demo quick --output-dir results/demo
+iints demo quick --seed 42 --output-dir results/demo
 iints run --dry-run --preset baseline_t1d
 iints validation-profiles
 iints data certify --help
@@ -139,4 +59,4 @@ iints research mechanistic inspect --help
 iints edge doctor
 ```
 
-For exact arguments, use [Command Cheatsheet](CLI_CHEATSHEET.md) or the command's `--help` output.
+For full flags and syntax, see [CLI Cheatsheet](CLI_CHEATSHEET.md) or [Complete Command Reference](COMMAND_REFERENCE.md).

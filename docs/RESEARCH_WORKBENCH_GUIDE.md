@@ -2,15 +2,16 @@
 
 **Liever eenvoudige uitleg in het Nederlands?** Lees de [app-wegwijzer: wat doet alles?](APP_WEGWIJZER_NL.md), met uitleg per scherm, knop en invoerveld.
 
-The IINTS-AF Research Workbench is the native desktop interface for the Python SDK. It helps you run a protocol, inspect its outputs, create reproducibility evidence, and request a local AI review without reimplementing scientific logic in the app.
+The **IINTS-AF Research Workbench (`beta 0.2.17`)** is the native desktop interface for **Python SDK `v1.5.40`**. It helps you run a protocol, inspect full-file deterministic outputs (including Consensus 5-Band TIR and Klonoff GRI), scrub interactive physiological compartments, evaluate ultra-compact `<2 KB INT8` forecasters, offload experiments to an NVIDIA Jetson, create FAIR RO-Crate reproducibility evidence, and request a local MedGemma 2 / Ollama review — without reimplementing scientific logic in the app.
 
-The updated desktop navigation starts with **Overview → New experiment → Results & insights → Reproducibility**. **Forecasting lab** and **Local AI review** are separate workspaces. Expand **Advanced research** for foundation models, research tools, the scientific portfolio, and evidence sources. Quick jump and keyboard shortcuts also open that group when selecting one of its tools. Subtle navigation and activity animations follow the operating system's reduced-motion preference. Older screenshots below use the previous labels.
+The workbench navigation starts with **Overview → New experiment → Results & insights → Reproducibility**, with dedicated workspaces for **Forecasting lab**, **Remote Jetson**, and **Local AI review**. Expand **Advanced research** for foundation models, cross-scale biology labs, the scientific portfolio, and evidence sources. Quick jump and keyboard shortcuts also open that group when selecting one of its tools. Subtle navigation and activity animations follow the operating system's reduced-motion preference.
 
-!!! warning "Research scope"
-    IINTS-AF is research and education software. It is not a medical device and must not be used for diagnosis, insulin dosing, treatment decisions, or real-time patient care.
+<div class="doc-notice">
+  <strong>Research scope:</strong> IINTS-AF is pre-clinical research and education software. It is <strong>not a medical device</strong> and must never be used for diagnosis, insulin dosing, treatment decisions, or real-time patient care.
+</div>
 
 !!! info "About the screenshots"
-    Screenshots in the automatic-workflow section were captured from the native macOS app during a real **simulated** booth protocol. Other screenshots use labelled documentation fixtures. Neither is clinical validation evidence. The automatic workflow requires a Python engine advertising `automatic_run_bundle`; update both components if these options are unavailable.
+    All screenshots in this guide were captured directly from **Research Workbench `0.2.17`** backed by **Python SDK `v1.5.40`** running real deterministic **simulated** protocols (including `NextGen v3 AID + Guard C (Full Day)` and `EUCYS experiment run`). They illustrate software behavior and are not clinical validation evidence. The automatic workflow requires a Python engine advertising `automatic_run_bundle`; update both components if these options are unavailable.
 
 ## What The App Is
 
@@ -80,20 +81,24 @@ These interface rules do not restrict access to generated artifacts; files remai
 
 Use the left navigation in this order:
 
-1. **Overview** — verify the local engine and optional tools.
-2. **Run protocols** — choose a protocol, output folder, and deterministic seed.
-3. **Inspect results** — review metrics, the glucose trace, and CSV rows.
-4. **Reproducibility** — inspect the automatically created package; add authorship and licence details if appropriate.
-5. **Local AI review** — optionally ask Ollama to summarize the loaded result.
-6. **Foundation AI & Visualizer** — pretrain or inspect the independent GlucoFM-method reproduction.
-7. **Scientific Portfolio** — assemble only the local evidence files that actually exist.
-8. **Research tools** — use independent biology, equation-model, or device-physics tools.
-9. **Evidence sources** — inspect connector status and open official resources.
-10. **Settings** — save local defaults, check versions, update software, and open help.
+1. **Overview** — verify the local engine (`SDK 1.5.40`), saved runs, and optional tools.
+2. **New experiment** — choose one of 7 curated protocols, an output folder, and a deterministic seed.
+3. **Results & insights** — review full-file metrics, glucose trajectory, Consensus 5-Band TIR & GRI digest, MedGemma 2 grounded briefing, Physiology map, and CSV rows.
+4. **Reproducibility** — inspect the automatically created FAIR RO-Crate package; add authorship, ORCID, and licence details.
+5. **Forecasting lab** — benchmark native Rust `<2 KB INT8` and Physics-Gated Hybrid multi-horizon (`+15/+30/+60/+90 min`) conformal prediction fans.
+6. **Remote Jetson** — connect over Tailscale SSH to an NVIDIA Jetson Orin Nano for GPU endurance runs and temporal-interval sweeps.
+7. **Local AI review** — optionally ask local Ollama / MedGemma 2 to explain a loaded result under strict numeric-grounding filters.
+8. **Advanced research** — Foundation AI & Visualizer, Scientific Portfolio, Cross-Scale Research Tools (AlphaFold 3D, SBML, COPASI, CellML, FMI, BindingDB), and Evidence Sources.
+9. **Settings** — save local defaults, check versions, install signed updates, and open help.
 
 ## 1. Check The Environment
 
-![Native research workspace with recent experiments](assets/workbench/automatic/01-workspace.png)
+<figure class="doc-shot" markdown="1">
+
+![Native research workspace with recent experiments](assets/workbench/v0217/01-overview.png)
+
+<figcaption><strong>Overview (v0.2.17 / SDK 1.5.40).</strong> Verify your active Python SDK version, protocol count, output workspace, and recent experiment history before starting a new protocol.</figcaption>
+</figure>
 
 Select **Run diagnostics** before a new experiment. A normal ready environment shows:
 
@@ -115,7 +120,12 @@ python -c "import iints; print(iints.__version__)"
 
 ## 2. Run A Protocol
 
-![Native protocol selection and automatic preparation options](assets/workbench/automatic/02-protocol.png)
+<figure class="doc-shot" markdown="1">
+
+![Native protocol selection and automatic preparation options](assets/workbench/v0217/02-new-experiment.png)
+
+<figcaption><strong>New experiment.</strong> Select one of 7 curated protocols (including <strong>NextGen v3 AID + Guard C (Full Day)</strong>), configure the output folder and seed, and enable automatic data-contract and RO-Crate preparation.</figcaption>
+</figure>
 
 1. Select one protocol in the left panel.
 2. Select **Choose folder...** and choose an output location you can archive later.
@@ -139,7 +149,12 @@ The standard flow prepares the following from the actual simulation output:
 | Optional local AI | `local_ai_review.md` and JSON | Advisory interpretation; may fail or be filtered without invalidating the simulation. |
 | Research record | `ro-crate-metadata.json`, `academic_audit.json`, `ACADEMIC_BUNDLE.md` | Checksums and provenance; authorship and licence may still need review. |
 
-![Automatically prepared run with its primary files and summary](assets/workbench/automatic/03-results.png)
+<figure class="doc-shot" markdown="1">
+
+![Automatically prepared run with its primary files and summary](assets/workbench/v0217/03-results-trajectory.png)
+
+<figcaption><strong>Results &amp; insights.</strong> Full-file summary metrics (Duration, Mean, CV, TIR, TBR, TAR) and vector glucose trace rendered directly from <code>results.csv</code>.</figcaption>
+</figure>
 
 The most-used files are shown first. Expand **Data checks and supporting files** for certificates,
 configuration and metadata. Expand **All metrics and column information** for technical details.
@@ -154,14 +169,24 @@ A saved intermediate preparation state is marked as interrupted rather than pres
 The signing private key stays in `~/.iints-af/keys/mdmp`, outside the shareable run folder.
 Only the public verification key accompanies the certificate. Review files and data permissions before sharing.
 
-![Automatically prepared reproducibility package](assets/workbench/automatic/04-reproducibility.png)
+<figure class="doc-shot" markdown="1">
+
+![Automatically prepared reproducibility package](assets/workbench/v0217/08-reproducibility.png)
+
+<figcaption><strong>Reproducibility.</strong> Local FAIR RO-Crate exporter recording SHA-256 checksums, authorship/ORCID metadata, artifact licence, and an automated audit checklist.</figcaption>
+</figure>
 
 ### Recorded physiology map
 
-Use **Inspect results → Compartment model → Physiology map** for a compact pathway overview.
+Use **Results & insights → Compartment model → Physiology map** for a compact pathway overview.
 The adjacent **Diagram** tab retains the detailed state/flux schematic.
 
-![Model-aware pathway map with signed recorded rates](assets/workbench/automatic/06-physiology-map.png)
+<figure class="doc-shot" markdown="1">
+
+![Model-aware pathway map with signed recorded rates](assets/workbench/v0217/05-physiology-map.png)
+
+<figcaption><strong>Physiology pathway map (470 min).</strong> Recorded meal absorption, endogenous production, plasma glucose/insulin, subcutaneous insulin depot, and glucose disappearance at a selected timestamp.</figcaption>
+</figure>
 
 This is **not a 3D anatomical reconstruction**. It presents selected relationships from the loaded model:
 
@@ -180,23 +205,26 @@ there are no decorative flow particles. Arrows reverse for negative signed rates
 at zero, and disappear for unrecorded channels. Width is constant and does not compare incompatible units.
 A value inside 70–180 mg/dL is labelled **in range**, not **stable**; a single value cannot establish stability.
 
-### Optional local review
+### Visual Digest, Consensus 5-Band TIR, GRI & Grounded MedGemma 2
 
-The run preference uses the Ollama model/host selected in Settings. The automatic run step does not
-silently download models or start remote services. Use **Local AI review → Start local AI** to prepare
-Ollama first; this can involve a model download. Without a ready model, the run retains its artifacts
-and records a warning for that optional step.
+Every loaded run includes an interactive visual digest combining international **Consensus 5-Band TIR** (`<54`, `54–69`, `70–180`, `181–250`, `>250 mg/dL`), the **Glycemia Risk Index (GRI Zone A–E)**, Kovatchev **LBGI / HBGI / GMI**, clickable event keyframe chips, and an optional local **MedGemma 2 / Ollama** narrative briefing.
 
-![A real local AI response with factuality filtering](assets/workbench/automatic/05-ai-review.png)
+The run preference uses the Ollama model/host selected in Settings. The automatic run step does not silently download models or start remote services. Use **Local AI review → Start local AI** to prepare Ollama first; this can involve a model download. Without a ready model, the run retains its deterministic digest and artifacts without error.
 
-Numeric-claim and advice filters may remove all narrative notes. In that case the app says so and
-keeps the deterministic metrics visible. A successful LLM request is not verification of physiological realism.
-In **Settings → After each run**, save automatic preparation/review defaults for future runs.
+<figure class="doc-shot" markdown="1">
+
+![Consensus 5-band TIR, Glycemia Risk Index, and grounded briefing](assets/workbench/v0217/04-medgemma-digest.png)
+
+<figcaption><strong>Visual digest.</strong> Deterministic 5-band TIR, Glycemia Risk Index (Zone A · GRI 12.3), interactive event keyframes, and 100%-grounded briefing audited against full-file SDK outputs.</figcaption>
+</figure>
+
+Numeric-claim and advice filters may remove all unsupported narrative lines. In that case the app states the filter result explicitly and keeps the deterministic metrics visible. A successful LLM request is not verification of physiological realism. In **Settings → After each run**, save automatic preparation/review defaults for future runs.
 
 ### Curated protocols
 
 | Protocol | Intended use | Interpretation boundary |
 | --- | --- | --- |
+| NextGen v3 AID + Guard C (Full Day) | evaluate the causally hardened v3 AID loop with deterministic Guard C protection over a full day | pre-clinical simulation benchmark, not a clinical trial |
 | Doctor safety discussion | discuss an overnight low-glucose challenge with a clinical reviewer | a simulated challenge, not a treatment recommendation |
 | EUCYS experiment run | demonstrate a meal-stress experiment and its recorded safety events | evidence for the software experiment, not clinical effectiveness |
 | Booth meal-response demo | short public explanation of a meal response | target-range excursions are intentional; this is not a controlled reference day |
@@ -218,13 +246,9 @@ iints presets run \
 
 The exact equivalent command can differ by curated desktop protocol. Treat the generated run configuration as the authoritative record.
 
-## 3. Inspect Results
+## 3. Results & Insights
 
-![Results workspace with summary metrics and a glucose trajectory](assets/workbench/03-results.png)
-
-After a desktop protocol completes, the app loads its `results.csv` automatically. To inspect an
-existing run, select **Choose CSV...**, choose the local file; its preview loads automatically. If you edit the path manually, select **Load preview**.
-Advanced users may still edit the displayed path directly.
+After a desktop protocol completes, the app loads its `results.csv` automatically. To inspect an existing run, select **Choose CSV...**, choose the local file; its preview loads automatically. If you edit the path manually, select **Load preview**. Advanced users may still edit the displayed path directly.
 
 Review these parts together:
 
@@ -251,8 +275,6 @@ Read [Understand A Run](RUN_OUTPUTS.md) before using a preview as evidence in a 
 
 ## 4. Create A Reproducibility Package
 
-![Reproducibility package form with run path, creator, ORCID, licence, and evidence IDs](assets/workbench/05-reproducibility.png)
-
 Open **Reproducibility** after loading a completed run.
 
 1. Confirm the completed run folder or select **Choose folder...** to locate one.
@@ -272,9 +294,31 @@ iints research academic-bundle path/to/completed_run
 
 See [Academic Research Workbench](ACADEMIC_RESEARCH_WORKBENCH.md) for artifact definitions.
 
-## 5. Use Local AI Review
+## 5. Forecasting Lab & Remote Jetson Compute
 
-![Local AI workspace showing model selection, question context, policy status, and a readable answer](assets/workbench/04-local-ai.png)
+### Forecasting Lab (`<2 KB INT8` & Multi-Horizon CQR Fan)
+
+The dedicated **Forecasting lab** workspace lets you evaluate ultra-compact quantized glucose forecasters (including the native Rust `<2 KB INT8` multi-horizon fan and the `3,196 B` **Physics-Gated Lazy Hybrid INT8** model) directly against a loaded trajectory.
+
+<figure class="doc-shot" markdown="1">
+
+![Forecasting lab multi-horizon CQR fan in Research Workbench 0.2.17](assets/workbench/v0217/06-forecasting-lab.png)
+
+<figcaption><strong>Forecasting lab.</strong> Inspect +15/+30/+60/+90 minute conformal quantile intervals, sub-millisecond Rust latency (42.6 µs), physics-gate activation, and MCU SRAM/Flash footprint.</figcaption>
+</figure>
+
+### Remote NVIDIA Jetson Compute
+
+Use **Remote Jetson** to connect over **Tailscale SSH** to a lab **NVIDIA Jetson Orin Nano (`TensorRT FP16`)**, inspect live CUDA/RAM/disk telemetry, design temporal-interval forecasting sweeps, and sync validated results back to your workstation. See the detailed [Remote Jetson Tauri Guide (NL)](REMOTE_JETSON_TAURI_NL.md).
+
+<figure class="doc-shot" markdown="1">
+
+![Remote NVIDIA Jetson Orin Nano workspace in Research Workbench 0.2.17](assets/workbench/v0217/07-remote-jetson.png)
+
+<figcaption><strong>Remote Jetson.</strong> Live Jetson Orin Nano connection telemetry (Tailscale SSH latency, CUDA cores, TensorRT FP16 engine, free RAM/disk) paired with the temporal-interval experiment designer and remote job queue.</figcaption>
+</figure>
+
+## 6. Use Local AI Review (MedGemma 2 / Ollama)
 
 Local AI is optional and advisory.
 
@@ -300,7 +344,7 @@ Summarize the glucose pattern, list possible simulation artifacts, and identify 
 
 Do not ask the model for dosing or treatment advice. Read [AI Safety Gates](LOCAL_AI_SAFETY_GATES.md) for the enforced boundaries.
 
-## 6. Use Foundation AI
+## 7. Use Foundation AI
 
 The **Foundation AI & Visualizer** workspace is for CGM-representation research. It implements an independent, paper-aligned reproduction of the GlucoFM v2 method; it does not bundle or claim to be the official Google model or weights.
 
@@ -322,7 +366,7 @@ Subject-separated data and sufficient observations per subject are required for 
 
 The embedding chart is populated only from that checkpoint-backed operation. **Compare selected evidence** accepts comparable evaluation JSON artifacts; it does not compare arbitrary files as if their cohorts and protocols were equivalent. The Clarke chart states whether it shows held-out evidence or a fixed-seed demonstration.
 
-## 7. Build A Scientific Portfolio
+## 8. Build A Scientific Portfolio
 
 The **Scientific Portfolio** workspace creates a local dossier index from evidence already present on the computer.
 
@@ -333,9 +377,14 @@ The **Scientific Portfolio** workspace creates a local dossier index from eviden
 
 The generator does not invent missing figures or convert absent validation into a positive claim. A dossier is a review aid, not peer review, statistical significance, clinical validation, or regulatory approval.
 
-## 8. Use Research Tools
+## 9. Use Research Tools
 
-![Research tools workspace with genomics, tissue stress, and independent reference model controls](assets/workbench/06-research-tools.png)
+<figure class="doc-shot" markdown="1">
+
+![Interactive 3D AlphaFold viewer and research tools in Research Workbench 0.2.17](assets/workbench/v0217/09-research-biology.png)
+
+<figcaption><strong>Research tools.</strong> Bundled interactive 3D AlphaFold C-alpha backbone viewer (coloured by pLDDT confidence) alongside independent SBML, COPASI, CellML, FMI, and BindingDB reference labs.</figcaption>
+</figure>
 
 The **Research tools** workspace contains independent evidence and stress-test layers:
 
@@ -374,7 +423,7 @@ pLDDT describes local structure-prediction confidence and PAE describes confiden
 residue placement. Neither value is converted into pathogenicity, insulin sensitivity, disease
 severity, or treatment logic.
 
-## 9. Evidence Sources
+## 10. Evidence Sources
 
 The **Evidence sources** workspace describes whether a connector is:
 
@@ -385,9 +434,7 @@ The **Evidence sources** workspace describes whether a connector is:
 
 Opening a portal does not import its content into a simulation. External evidence must be cited, reviewed, licensed appropriately, and connected to a claim explicitly.
 
-## 10. Configure And Maintain The App
-
-![Settings workspace with local preferences, app and SDK versions, update controls, and documentation links](assets/workbench/07-settings.png)
+## 11. Configure And Maintain The App
 
 Open **Settings** to maintain the workbench without mixing application controls into a scientific run.
 
@@ -464,7 +511,6 @@ jobs first; Windows may display an installer or permissions prompt. On macOS,
 install the app in a writable location rather than running it inside the DMG.
 
 The **Python SDK is a separate update**: use **Install or update Python SDK** and
-then refresh versions. Beta 0.2.14 needs SDK 1.5.37 for automatic results
-preparation. Older engines retain the basic workflow and show an update hint.
+then refresh versions. Beta `0.2.17` pairs with SDK `1.5.40` for full Consensus 5-Band TIR / GRI digests, MedGemma 2 visual briefings, Forecasting Lab `<2 KB INT8` inspection, Remote Jetson workflows, and automatic results preparation. Older engines retain the basic workflow and show an update hint.
 In-app updater signatures do not replace Apple notarization or Windows signing.
 The older PySide desktop app cannot update into Tauri through this mechanism.

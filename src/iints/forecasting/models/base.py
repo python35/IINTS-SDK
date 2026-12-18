@@ -80,7 +80,7 @@ class WindowForecaster(ABC):
         g = x_arr[:, :, 0] if x_arr.ndim == 3 else x_arr
         if g.shape[1] >= 2:
             step_diffs = np.abs(np.diff(g, axis=1))
-            rate_ref = float(max(1.0, np.median(step_diffs)))
+            rate_ref = max(1.0, float(np.median(step_diffs)))
         else:
             rate_ref = 5.0
 

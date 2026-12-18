@@ -1,43 +1,83 @@
-# Desktop App Installation
+# Install Desktop App
 
-The IINTS-AF Research Workbench is the recommended desktop interface for the Python research SDK. It uses a native Rust/Tauri shell and keeps simulation, validation, reporting, and research calculations inside the Python SDK.
+The **IINTS-AF Research Workbench (`beta 0.2.17`)** is the native Tauri/Rust desktop application for **Python SDK `v1.5.40`**. All simulation, verification, reporting, and data-contract calculations remain inside the Python SDK.
 
-!!! warning "Research scope"
-    IINTS-AF is research and education software. It is not a medical device and must not be used for diagnosis, dosing, treatment decisions, or real-time patient care.
+<div class="doc-notice">
+  <strong>Research boundary:</strong> IINTS-AF is pre-clinical research and education software. It is <strong>not a medical device</strong> and must never be used for diagnosis, insulin dosing, treatment decisions, or real-time patient care.
+</div>
 
-## Download The Current Beta
+## 1. Download the Installer (Beta 0.2.17)
 
-The stable links below always point to the newest tested Tauri beta:
+The `tauri-beta-latest` links below always point to the newest verified build:
 
-| Platform | Installer | Start |
-| --- | --- | --- |
-| Windows | [Download `.exe`](https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-windows-x64-setup.exe) | run the setup file, then open **IINTS-AF Research Workbench** |
-| macOS | [Download `.dmg`](https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-macos.dmg) | open the DMG, drag the app to Applications, then open it |
-| Linux | [Download `.AppImage`](https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-linux-x64.AppImage) | mark it executable, then run it |
+<div class="doc-installers">
+  <a class="doc-installer" href="https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-windows-x64-setup.exe">
+    <span class="doc-installer__os">Windows (x64)</span>
+    <span class="doc-installer__file">windows-x64-setup.exe</span>
+    <span class="doc-installer__note">Run setup, then open IINTS-AF Research Workbench from Start.</span>
+  </a>
+  <a class="doc-installer" href="https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-macos.dmg">
+    <span class="doc-installer__os">macOS</span>
+    <span class="doc-installer__file">macos.dmg</span>
+    <span class="doc-installer__note">Drag the app to <code>/Applications</code> before opening.</span>
+  </a>
+  <a class="doc-installer" href="https://github.com/python35/IINTS-SDK/releases/download/tauri-beta-latest/IINTS-AF-Research-Workbench-linux-x64.AppImage">
+    <span class="doc-installer__os">Linux (x64)</span>
+    <span class="doc-installer__file">linux-x64.AppImage</span>
+    <span class="doc-installer__note">Run <code>chmod +x</code> and launch directly, or use the Omarchy script.</span>
+  </a>
+</div>
 
-Matching `.sha256` files are published beside each installer. See [Desktop App Signing](DESKTOP_SIGNING.md) for signature and notarization details.
+Every installer has a matching `.sha256` checksum on the release page. See [Signing & Distribution](DESKTOP_SIGNING.md) for checksum verification and Windows SmartScreen / macOS Gatekeeper notes.
 
-## First Launch
+## 2. Platform Setup Notes
 
-The native app needs the IINTS-AF Python engine for scientific calculations. The app now handles this setup through a visible, fixed maintenance command:
+=== "Windows"
 
-1. Open the workbench.
-2. If **Python bridge unavailable** appears, select **Install Python engine** on Overview, or open **Settings** and select **Install or update Python SDK**.
-3. Keep the terminal open while the installation completes.
-4. Return to the app and select **Refresh versions**.
-5. Run **Run diagnostics** before the first experiment.
+    1. Download and run `IINTS-AF-Research-Workbench-windows-x64-setup.exe`.
+    2. If Microsoft Defender SmartScreen displays an unrecognized-publisher prompt on a beta build, verify the `.sha256` checksum against GitHub Releases before continuing.
+    3. Make sure Python `3.10`–`3.14` is installed (from [python.org](https://www.python.org/downloads/) with **Add Python to PATH** checked).
 
-The app creates a private environment at `~/.iints-af/python-engine`. It does not modify an unrelated project virtual environment. On later runs, the same action updates or repairs that private engine.
+=== "macOS"
 
-The bootstrap requires Python `3.10` through `3.14`. On macOS, the app checks common Homebrew, MacPorts, and Python.org framework locations before the limited Finder application `PATH`. Advanced users can override discovery with `IINTS_PYTHON`.
+    1. Open `IINTS-AF-Research-Workbench-macos.dmg` and drag the app into `/Applications`. Do **not** run the app directly from inside the read-only DMG if you want in-app updates to work.
+    2. Beta builds without an Apple Developer ID certificate use an ad-hoc signature, which can trigger a macOS Gatekeeper prompt on first open. Always verify the `.sha256` checksum first (see [Signing & Distribution](DESKTOP_SIGNING.md)). Never disable Gatekeeper system-wide.
+    3. Python `3.10`–`3.14` is discovered automatically across Homebrew, MacPorts, and Python.org installs even when launched from Finder.
 
-### Manual Fallback
+=== "Linux & Omarchy"
 
-If Python is not installed, install a current release from [python.org](https://www.python.org/downloads/), reopen the app, and use **Install or update Python SDK** again.
+    For standard Linux distributions (Ubuntu, Debian, Fedora, Arch):
 
-Advanced users may prepare the engine manually:
+    ```bash
+    chmod +x IINTS-AF-Research-Workbench-linux-x64.AppImage
+    ./IINTS-AF-Research-Workbench-linux-x64.AppImage
+    ```
 
-=== "macOS or Linux"
+    Debian/Ubuntu systems need `python3-venv` installed so the private Python engine can be created.
+
+    For **Omarchy Linux**, install the AppImage, checksum check, private Python engine, and menu icon in one command:
+
+    ```bash
+    omarchy update
+    curl -fsSLO https://raw.githubusercontent.com/python35/IINTS-SDK/main/tools/install/install_omarchy.sh
+    less install_omarchy.sh
+    bash install_omarchy.sh --profile desktop
+    ```
+
+    See [Omarchy Linux Install](OMARCHY_INSTALL.md) for full details.
+
+## 3. First Launch & Private Python Engine
+
+The desktop app uses an isolated Python environment at `~/.iints-af/python-engine` so it never conflicts with your other Python projects.
+
+1. Open **IINTS-AF Research Workbench**.
+2. If **Overview** reports *Python bridge unavailable*, click **Install Python engine** (or go to **Settings → Install or update Python SDK**).
+3. Wait for the visible maintenance terminal to finish installing `iints-sdk-python35[tauri-engine]`.
+4. Return to the app, click **Refresh versions**, and click **Run diagnostics**.
+
+Advanced users can override Python discovery via `IINTS_PYTHON`, or create the private engine manually:
+
+=== "macOS / Linux"
 
     ```bash
     python3 -m venv "$HOME/.iints-af/python-engine"
@@ -51,67 +91,27 @@ Advanced users may prepare the engine manually:
     & "$HOME\.iints-af\python-engine\Scripts\python.exe" -m pip install --upgrade pip "iints-sdk-python35[tauri-engine]"
     ```
 
-## macOS Security Messages
+## 4. Optional External Tools
 
-The CI pipeline verifies the complete app bundle inside the finished DMG. Public downloads still require Apple Developer ID signing and notarization to avoid all Gatekeeper warnings.
+The private Python engine installs all core simulation, reporting, MDMP, Plotly, libRoadRunner, and FMPy libraries. Separate native applications are **never** silently downloaded:
 
-The stable beta channel publishes only Developer ID signed and notarized macOS installers. If macOS reports that an official download is damaged, stop, download the newest DMG again, and verify its SHA-256 value; do not bypass a failed integrity or signature check and do not disable Gatekeeper system-wide.
+- **Ollama** (for local MedGemma 2 / Ministral 3 briefings)
+- **COPASI** and **OpenCOR** (for external systems-biology labs)
+- **Tailscale / SSH** (only if connecting to a remote NVIDIA Jetson)
 
-## Linux AppImage
-
-If the file is not executable:
-
-```bash
-chmod +x IINTS-AF-Research-Workbench-linux-x64.AppImage
-./IINTS-AF-Research-Workbench-linux-x64.AppImage
-```
-
-The private Python engine still needs a system Python with `venv` support. On Debian or Ubuntu, a missing `venv` module is normally supplied by the distribution's `python3-venv` package.
-
-### Omarchy Linux
-
-Omarchy users can install the AppImage, verified checksum, private Python engine, launcher, icon, and application-menu entry in one flow:
-
-```bash
-omarchy update
-curl -fsSLO https://raw.githubusercontent.com/python35/IINTS-SDK/main/tools/install/install_omarchy.sh
-less install_omarchy.sh
-bash install_omarchy.sh --profile desktop
-```
-
-The script uses `omarchy pkg add` and Mise rather than direct `pacman` commands. See [Install On Omarchy Linux](OMARCHY_INSTALL.md) for the dry run, exact changes, profile selection, and troubleshooting.
-
-## Optional External Tools
-
-The SDK package installs supported Python libraries. Large or independently licensed external applications remain explicit:
-
-- Ollama and local model files
-- COPASI
-- OpenCOR
-- trusted FMUs or external model files
-
-The workbench detects these tools and explains which feature needs them. It does not silently download executables, model weights, or native-code FMUs.
-
-## Python And Classic Qt App
-
-Researchers who prefer a Python-managed desktop environment can still install the classic Qt interface:
-
-```bash
-python -m pip install --upgrade "iints-sdk-python35[desktop-all]"
-iints-desktop
-```
-
-The classic Qt source remains available for compatibility testing, but it is no longer published as a separate desktop product. New users should install the Rust/Tauri workbench above.
+Missing optional tools only affect the specific lab that needs them; normal simulations and reports always work offline.
 
 ## Troubleshooting
 
-| Message or symptom | Action |
+| Symptom | Fix |
 | --- | --- |
-| Python bridge unavailable | select **Install Python engine**, wait for the terminal, then select **Refresh versions** |
-| Python 3.10-3.14 was not found | install Python from python.org and repeat the maintenance action |
-| `No module named iints_desktop` | update or repair the private engine from Settings; the selected Python does not contain the SDK bridge |
-| protocol list is empty | refresh versions, run diagnostics, then refresh protocols |
-| optional research engine unavailable | install only the external engine required by that lab |
-| app update available | close the app and install the newest file from the stable beta release |
+| `Python bridge unavailable` | Click **Install Python engine**, wait for completion, then click **Refresh versions**. |
+| `Python 3.10–3.14 was not found` | Install Python from [python.org](https://www.python.org/downloads/), reopen the app, and repeat setup. |
+| `No module named iints_desktop` | Click **Settings → Install or update Python SDK** to repair `~/.iints-af/python-engine`. |
+| Protocol list is empty | Click **Refresh versions**, run **Run diagnostics**, then click **Refresh protocols**. |
+| In-app update fails on macOS | Move the app out of the mounted `.dmg` into `/Applications` first. |
 
-For the complete illustrated workflow, continue with the [Research Workbench User Guide](RESEARCH_WORKBENCH_GUIDE.md).
+??? note "Legacy Python Qt interface (`iints-desktop`)"
+    The older PySide6/Qt interface remains in source for compatibility testing (`pip install "iints-sdk-python35[desktop]"`), but is no longer published as a desktop release. Use the native Tauri Research Workbench above.
+
+Next step: [Complete User Guide (EN)](RESEARCH_WORKBENCH_GUIDE.md) or [App-Wegwijzer (Nederlands)](APP_WEGWIJZER_NL.md).

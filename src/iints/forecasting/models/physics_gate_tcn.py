@@ -279,7 +279,7 @@ class DualHeadSharedMiniTCN:
 
         g_c = xc[:, :, 0]
         self.scaler.fit(g_c)
-        self.step_scale = float(max(1.0, np.std(np.diff(g_c, axis=1))))
+        self.step_scale = max(1.0, float(np.std(np.diff(g_c, axis=1))))
         self.delta_scales = np.maximum(1.0, np.std(yc - g_c[:, -1:], axis=0))
         self.gate.fit(X_clean_vt)
 

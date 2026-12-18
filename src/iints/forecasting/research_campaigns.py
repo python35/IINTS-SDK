@@ -1015,7 +1015,7 @@ def _run_round6_quantile_cqr_and_hypo_alert(
             tcn_te_list.append(m_tcn.predict(te_uni.X))
         tcn_cal = np.mean(np.vstack(tcn_cal_list), axis=0)
         tcn_te = np.mean(np.vstack(tcn_te_list), axis=0)
-        res_sd = float(max(4.0, np.std(vc_uni.y - tcn_cal)))
+        res_sd = max(4.0, float(np.std(vc_uni.y - tcn_cal)))
         tcn_hypo_prob = ndtr((70.0 - tcn_te) / res_sd)
 
         # 2. Univariate Non-Crossing 7-Quantile SE-TCN ensemble (3 seeds, CGM-only)

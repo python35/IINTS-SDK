@@ -1,5 +1,5 @@
-site_name: IINTS-AF SDK Documentation
-site_description: Learn to simulate, inspect, and document diabetes-technology experiments with IINTS-AF.
+site_name: IINTS-AF Documentation
+site_description: Pre-clinical diabetes-technology simulation, formal Lean 4 verification, causally constrained forecasting, and the native IINTS-AF Research Workbench.
 site_url: https://python35.github.io/IINTS-SDK/
 repo_url: https://github.com/python35/IINTS-SDK
 repo_name: python35/IINTS-SDK
@@ -8,7 +8,11 @@ exclude_docs: |
   obsidian/**
 not_in_nav: |
   releases/v*.md
+  releases/tauri-beta-*.md
   WALKTHROUGH_TERMINAL.md
+  WORKBENCH_UI_20261129_NL.md
+  WORKBENCH_WINDOWS_QA_20261128.md
+  eucys/jury/**
 
 theme:
   name: material
@@ -16,35 +20,67 @@ theme:
   language: en
   logo: assets/iints-mark.png
   favicon: assets/iints-mark.png
+  font:
+    text: Inter
+    code: JetBrains Mono
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: white
-      accent: teal
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
   features:
     - navigation.tabs
-    - navigation.sections
+    - navigation.tabs.sticky
     - navigation.indexes
+    - navigation.path
     - navigation.top
     - navigation.footer
     - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
     - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
     - search.suggest
     - search.highlight
+    - search.share
+    - toc.follow
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
   - pymdownx.arithmatex:
       generic: true
-  - codehilite
-  - footnotes
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
-  - tables
-  - toc:
-      permalink: true
+  - pymdownx.tabbed:
+      alternate_style: true
 
 extra_javascript:
   - javascripts/mathjax.js
@@ -57,134 +93,165 @@ extra_css:
 
 nav:
   - Home: index.md
-  - Learn:
-      - Learning Path: LEARNING_PATH.md
-      - Choose By Goal: USER_GUIDE_MAP.md
-      - Plain-Language Overview: PLAIN_LANGUAGE_GUIDE.md
-      - Project Boundaries: PROJECT_BOUNDARIES.md
-      - System Requirements: SYSTEM_REQUIREMENTS.md
+
+  - Start:
+      - First Run (5 Minutes): QUICKSTART.md
       - Installation: INSTALLATION.md
-      - Omarchy Linux: OMARCHY_INSTALL.md
-      - First Run: QUICKSTART.md
-      - Core Concepts: CORE_CONCEPTS.md
       - Complete First Workflow: GETTING_STARTED.md
       - Understand A Run: RUN_OUTPUTS.md
-      - Troubleshooting: TROUBLESHOOTING.md
-  - Use:
-      - Workflow Hub: WORKFLOWS.md
-      - Desktop App:
-          - App Wegwijzer (Nederlands): APP_WEGWIJZER_NL.md
-          - Research Workbench Guide: RESEARCH_WORKBENCH_GUIDE.md
+      - Setup & Concepts:
+          - System Requirements: SYSTEM_REQUIREMENTS.md
+          - Omarchy Linux: OMARCHY_INSTALL.md
+          - Core Concepts: CORE_CONCEPTS.md
+          - Plain-Language Overview: PLAIN_LANGUAGE_GUIDE.md
+          - Learning Path: LEARNING_PATH.md
+          - Choose By Goal: USER_GUIDE_MAP.md
+          - Project Boundaries: PROJECT_BOUNDARIES.md
+          - Troubleshooting: TROUBLESHOOTING.md
+          - Updating The SDK: UPDATING.md
+
+  - Desktop App:
+      - Research Workbench (0.2.17): DESKTOP_APP.md
+      - Complete User Guide (EN): RESEARCH_WORKBENCH_GUIDE.md
+      - App-Wegwijzer (Nederlands): APP_WEGWIJZER_NL.md
+      - Install & Gatekeeper: APP_INSTALL.md
+      - Remote Jetson Compute (NL): REMOTE_JETSON_TAURI_NL.md
+      - Engineering & Security:
+          - Tauri Desktop Engineering: TAURI_DESKTOP.md
+          - Signing & Distribution: DESKTOP_SIGNING.md
+          - Tauri Threat Model: governance/TAURI_THREAT_MODEL.md
           - Usability Audit: DESKTOP_APP_USABILITY_AUDIT.md
-          - Use The Desktop App: DESKTOP_APP.md
-          - Install The Desktop App: APP_INSTALL.md
-          - Update The SDK: UPDATING.md
-      - Data Quality:
-          - Certification Quickstart: MDMP_QUICKSTART.md
-          - Certification Guide: MDMP_FULL_GUIDE.md
-          - MDMP Specification: MDMP.md
-      - Local AI:
-          - AI Assistant: AI_ASSISTANT.md
+
+  - Guides:
+      - Workflow Hub: WORKFLOWS.md
+      - Local AI & MedGemma 2:
+          - AI Assistant & MedGemma: AI_ASSISTANT.md
+          - AI Safety Gates: LOCAL_AI_SAFETY_GATES.md
+          - AI Red-Team Auditor: AI_RED_TEAM_AUDITOR.md
           - Mistral Model Migration: MISTRAL_MODEL_MIGRATION.md
-      - Studies And Reports:
-          - Study Analysis: STUDY_ANALYSIS.md
-          - Research Evidence Bundle: EVIDENCE_BUNDLE.md
-          - Booth Demo: BOOTH_DEMO.md
-  - Research:
-      - EUCYS Jury Dossier:
-          - Start Here: eucys/index.md
-          - Scientific Playbook & Results Dossier: EUCYS_JURY_PLAYBOOK.md
-          - Project And Research Question: eucys/01_PROJECT_AND_QUESTION.md
-          - System Architecture: eucys/02_SYSTEM_ARCHITECTURE.md
-          - Scientific Model And Formulas: eucys/03_SCIENTIFIC_MODEL.md
-          - AI, Data And Evidence: eucys/04_AI_DATA_AND_EVIDENCE.md
-          - Results, Validation And Limitations: eucys/05_RESULTS_VALIDATION_AND_LIMITATIONS.md
-          - Live Demonstration Runbook: eucys/06_DEMO_RUNBOOK.md
-          - Jury Quick Reference: eucys/07_JURY_QUICK_REFERENCE.md
-          - Claim-To-Evidence Map: eucys/08_EVIDENCE_MAP.md
-      - Scientific Workflow: SCIENTIFIC_WORKFLOW.md
-      - Academic Research Workbench: ACADEMIC_RESEARCH_WORKBENCH.md
-      - Physiology And Models:
-          - Physiology Reference: PHYSIOLOGY_REFERENCE.md
-          - Mechanistic Reference Models: MECHANISTIC_REFERENCE_MODELS.md
-          - Cross-scale Reference Labs: CROSS_SCALE_REFERENCE_LABS.md
-          - Formula Registry: FORMULA_REGISTRY.md
-          - Numeric Authority: NUMERIC_AUTHORITY.md
-          - Hypoglycemia Model: HYPOGLYCEMIA_SCIENCE_MODEL.md
-          - Digital Twin Biology: DIGITAL_TWIN_BIOLOGY.md
-          - Regenerative Islet Research: REGENERATIVE_ISLET_RESEARCH.md
-          - Complete Science List: ALL_SCIENTIFIC_THEORIES.md
-          - Emulation Notes: emulation_references.md
-          - Paper Technical Dossier: PAPER_TECHNICAL_DOSSIER.md
-      - Data And Realism:
+      - Data & MDMP Certification:
+          - MDMP Quickstart: MDMP_QUICKSTART.md
+          - MDMP Full Guide: MDMP_FULL_GUIDE.md
+          - MDMP Specification: MDMP.md
           - Real-Data Realism Gate: REAL_DATA_REALISM.md
           - Diabetes Research Datasets: DIABETES_RESEARCH_DATASETS.md
           - CGMacros Multi-Sensor & PPGR: CGMACROS_DUAL_STREAM.md
-      - Glucose AI:
+          - OpenFDA Safety Benchmark: OPENFDA_SAFETY_BENCHMARK.md
+      - Studies, Evidence & Demos:
+          - Study Analysis: STUDY_ANALYSIS.md
+          - Research Evidence Bundle: EVIDENCE_BUNDLE.md
+          - Academic Research Workbench: ACADEMIC_RESEARCH_WORKBENCH.md
+          - Booth Demo: BOOTH_DEMO.md
+      - Hardware & Edge Lab:
+          - Hardware Hub: HARDWARE.md
+          - Edge Hardware Matrix: EDGE_HARDWARE.md
+          - NVIDIA Jetson:
+              - Orin Nano Setup: neural_forecasting/JETSON_ORIN_NANO_SETUP.md
+              - Endurance Mode: JETSON_ENDURANCE.md
+              - Theory Stress Lab: THEORY_STRESS_LAB.md
+              - AutoML Factory: JETSON_AUTOML_FACTORY.md
+              - Remote Server Architecture: jetson_remote_server/ARCHITECTURE.md
+              - Remote Server Install: jetson_remote_server/INSTALLATION_GUIDE.md
+              - Remote Server Security: jetson_remote_server/SECURITY_REVIEW.md
+          - Raspberry Pi Digital Patient: DIGITAL_PATIENT_PI.md
+          - Raspberry Pi Pico Pump Lab: PICO_PUMP_LAB.md
+          - Arduino UNO Q: ARDUINO_UNO_Q.md
+          - FPGA Mode: FPGA_MODE.md
+          - Medtronic Research Bridges:
+              - CareLink Live Bridge: MEDTRONIC_CARELINK_LIVE_BRIDGE.md
+              - Direct Pump Transport: MEDTRONIC_DIRECT_PUMP_TRANSPORT.md
+          - Remote Deploy & Pi Connect: EDGE_REMOTE_DEPLOY.md
+          - Maker Faire Pi Mode: MAKERFAIRE_PI.md
+          - Maker Faire Checklist: MAKERFAIRE_PI_CHECKLIST.md
+
+  - Science:
+      - Formal Verification (Lean 4): FORMAL_VERIFICATION_AND_CAUSAL_SAFETY.md
+      - Scientific Workflow: SCIENTIFIC_WORKFLOW.md
+      - Forecasting & Cohort Studies:
           - Glucose Forecast Model: GLUCOSE_MODEL.md
+          - External Couplings & UVA/Padova (NL): EXTERNAL_COUPLINGS_AND_INTEROP_NL.md
+          - Pediatric Scaling, v2/v3 & MCU (NL): PEDIATRIC_RHO_WHITEBOX_V2_AND_MCU_NL.md
+          - v3 Pediatric, FPU & Rust (NL): neural_forecasting/V3_PEDIATRIC_FPU_AND_RUST_VALIDATION_NL.md
+          - Multi-Cohort & Horizon Validation (NL): neural_forecasting/EIGHT_COHORT_AND_HORIZON3_VALIDATION_NL.md
           - CGM Foundation Models & JEPA: CGM_FOUNDATION_MODELS.md
           - Interpreting Models: comparison_interpretation.md
           - Local AI Research: LOCAL_AI_RESEARCH.md
-          - AI Safety Gates: LOCAL_AI_SAFETY_GATES.md
-          - AI Red-Team Auditor: AI_RED_TEAM_AUDITOR.md
-      - Evidence And Sources:
+          - Experimental Results: EXPERIMENTAL_RESULTS.md
+      - Physiology & Mathematical Models:
+          - Physiology Reference: PHYSIOLOGY_REFERENCE.md
+          - Formula Registry: FORMULA_REGISTRY.md
+          - Numeric Authority: NUMERIC_AUTHORITY.md
+          - Mechanistic Reference Models: MECHANISTIC_REFERENCE_MODELS.md
+          - Cross-Scale Reference Labs: CROSS_SCALE_REFERENCE_LABS.md
+          - Hypoglycemia Science Model: HYPOGLYCEMIA_SCIENCE_MODEL.md
+          - Digital Twin Biology: DIGITAL_TWIN_BIOLOGY.md
+          - Regenerative Islet Research: REGENERATIVE_ISLET_RESEARCH.md
+          - Patient Calibration (NL): PATIENT_CALIBRATION_NL.md
+          - Patient Model Support (NL): PATIENT_MODEL_SUPPORT_NL.md
+          - Complete Science List: ALL_SCIENTIFIC_THEORIES.md
+          - Emulation Notes: emulation_references.md
+          - Paper Technical Dossier: PAPER_TECHNICAL_DOSSIER.md
+          - Paper Errata & Defect Register: PAPER_ERRATA.md
+          - Defect Register (NL): DEFECT_REGISTER_NL.md
+      - Control Theory Series (NL):
+          - 1. Gelineariseerd Model: REGELTHEORIE_1_GELINEARISEERD_MODEL_NL.md
+          - 2. Overdrachtsfunctie: REGELTHEORIE_2_OVERDRACHTSFUNCTIE_NL.md
+          - 3. Optimale Terugkoppeling: REGELTHEORIE_3_OPTIMALE_TERUGKOPPELING_NL.md
+          - 4. Beperkte Regelaar: REGELTHEORIE_4_BEPERKTE_REGELAAR_NL.md
+          - 5. Maaltijd-MPC: REGELTHEORIE_5_MAALTIJD_MPC_NL.md
+          - 6. Insulinebewaking: REGELTHEORIE_6_INSULINEBEWAKING_NL.md
+      - EUCYS Jury Dossier:
+          - Start Here: eucys/index.md
+          - Scientific Playbook & Results: EUCYS_JURY_PLAYBOOK.md
+          - Project & Research Question: eucys/01_PROJECT_AND_QUESTION.md
+          - System Architecture: eucys/02_SYSTEM_ARCHITECTURE.md
+          - Scientific Model & Formulas: eucys/03_SCIENTIFIC_MODEL.md
+          - AI, Data & Evidence: eucys/04_AI_DATA_AND_EVIDENCE.md
+          - Results, Validation & Limitations: eucys/05_RESULTS_VALIDATION_AND_LIMITATIONS.md
+          - Live Demonstration Runbook: eucys/06_DEMO_RUNBOOK.md
+          - Jury Quick Reference: eucys/07_JURY_QUICK_REFERENCE.md
+          - Claim-To-Evidence Map: eucys/08_EVIDENCE_MAP.md
+      - Bibliography & Evidence:
           - SDK Bibliography: SDK_BIBLIOGRAPHY.md
           - Complete Source Library: SOURCE_LIBRARY.md
           - Bibliography Verification Notes: SDK_BIBLIOGRAPHY_AUDIT.md
           - Evidence Base: EVIDENCE_BASE.md
-          - OpenFDA Safety & Adverse Events: OPENFDA_SAFETY_BENCHMARK.md
-      - Governance:
-          - Intended Use And Claims: governance/INTENDED_USE_AND_CLAIMS.md
+
+  - Reference:
+      - Reference Hub: REFERENCE_OVERVIEW.md
+      - API Reference: API_REFERENCE.md
+      - CLI Cheatsheet: CLI_CHEATSHEET.md
+      - Complete Command Reference: COMMAND_REFERENCE.md
+      - Architecture & Contributing:
+          - Developer Portal: DEVELOPER_PORTAL.md
+          - Visual Architecture: ARCHITECTURE_OVERVIEW.md
+          - SDK v2 & Research Lab Architecture: SDK2_AND_RESEARCH_LAB_ARCHITECTURE.md
+          - Architecture & Module Guide: COMPREHENSIVE_GUIDE.md
+          - Architecture Hardening: ARCHITECTURE_HARDENING.md
+          - Contribute Safely: CONTRIBUTING_SAFELY.md
+          - Maintainer Guide: MAINTAINER_GUIDE.md
+          - MDMP Packaging Workflow: DUAL_REPO_WORKFLOW.md
+          - Release Checklist: PUBLIC_RELEASE_CHECKLIST.md
+      - Governance & EU Compliance:
+          - Intended Use & Claims: governance/INTENDED_USE_AND_CLAIMS.md
           - EU Research Software Compliance: governance/EU_RESEARCH_SOFTWARE_COMPLIANCE.md
           - EU Research Risk Register: governance/RISK_REGISTER.md
           - DPIA-Lite: governance/DPIA_LITE.md
           - EU AI Pact Governance: EU_AI_PACT_GOVERNANCE.md
           - API Stability: governance/API_STABILITY.md
-          - Tauri Threat Model: governance/TAURI_THREAT_MODEL.md
           - Privacy Policy: governance/PRIVACY_POLICY.md
           - Terms Of Use: governance/TERMS_OF_USE.md
-  - Hardware:
-      - Hardware Hub: HARDWARE.md
-      - Edge Hardware Matrix: EDGE_HARDWARE.md
-      - Raspberry Pi Digital Patient: DIGITAL_PATIENT_PI.md
-      - Raspberry Pi Pico Pump Lab: PICO_PUMP_LAB.md
-      - Arduino UNO Q: ARDUINO_UNO_Q.md
-      - FPGA Mode: FPGA_MODE.md
-      - NVIDIA Jetson:
-          - Endurance Mode: JETSON_ENDURANCE.md
-          - Theory Stress Lab: THEORY_STRESS_LAB.md
-          - AutoML Factory: JETSON_AUTOML_FACTORY.md
-      - Medtronic Research Bridges:
-          - CareLink Live Bridge: MEDTRONIC_CARELINK_LIVE_BRIDGE.md
-          - Direct Pump Transport: MEDTRONIC_DIRECT_PUMP_TRANSPORT.md
-      - Remote Deploy And Pi Connect: EDGE_REMOTE_DEPLOY.md
-      - Maker Faire Pi Mode: MAKERFAIRE_PI.md
-      - Maker Faire Checklist: MAKERFAIRE_PI_CHECKLIST.md
-  - Develop:
-      - Developer Portal: DEVELOPER_PORTAL.md
-      - Visual Architecture: ARCHITECTURE_OVERVIEW.md
-      - Architecture And Module Guide: COMPREHENSIVE_GUIDE.md
-      - API Reference: API_REFERENCE.md
-      - CLI And Advanced Reference: TECHNICAL_README.md
-      - Contribute Safely: CONTRIBUTING_SAFELY.md
-      - Architecture Hardening: ARCHITECTURE_HARDENING.md
-      - Desktop Engineering:
-          - Tauri Shell: TAURI_DESKTOP.md
-          - Signing And Distribution: DESKTOP_SIGNING.md
-      - Maintenance:
-          - Maintainer Guide: MAINTAINER_GUIDE.md
-          - Release Checklist: PUBLIC_RELEASE_CHECKLIST.md
-          - MDMP Packaging Workflow: DUAL_REPO_WORKFLOW.md
-  - Reference:
-      - Reference Hub: REFERENCE_OVERVIEW.md
-      - Command Cheatsheet: CLI_CHEATSHEET.md
-      - Complete Command Reference: COMMAND_REFERENCE.md
-      - Documentation By Role: DOCUMENTATION_INDEX.md
-      - Documentation Coverage: PUBLIC_DOCUMENTATION.md
-      - Public Obsidian Vault: OBSIDIAN_PUBLIC_VAULT.md
-      - Manual Overview: OFFICIAL_MANUAL.md
-      - Full Technical Manual: manuals/IINTS-AF_SDK_Manual.md
-  - Releases:
-      - Latest (v1.5.34): releases/v1.5.34.md
-      - v1.5.33: releases/v1.5.33.md
-      - Release Archive: releases/INDEX.md
+      - Manuals & Archive:
+          - CLI & Advanced Reference: TECHNICAL_README.md
+          - Manual Overview: OFFICIAL_MANUAL.md
+          - Full Technical Manual: manuals/IINTS-AF_SDK_Manual.md
+          - Documentation By Role: DOCUMENTATION_INDEX.md
+          - Documentation Coverage: PUBLIC_DOCUMENTATION.md
+          - Public Obsidian Vault: OBSIDIAN_PUBLIC_VAULT.md
+          - Roadmap (NL): TOEKOMSTVISIE_EN_ROADMAP_NL.md
+      - Releases:
+          - SDK v1.5.40 (Latest): releases/v1.5.40.md
+          - Workbench Beta 0.2.17: releases/tauri-beta-v0.2.17.md
+          - SDK v1.5.39: releases/v1.5.39.md
+          - Workbench Beta 0.2.16: releases/tauri-beta-v0.2.16.md
+          - Release Archive: releases/INDEX.md

@@ -137,7 +137,7 @@ def _conformal_ensemble_intervals(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Disjoint split-conformal prediction intervals for a seed-averaged predictor."""
     g_cal = X_cal[:, :, 0] if X_cal.ndim == 3 else X_cal
-    rate_ref = float(max(1.0, np.median(np.abs(np.diff(g_cal, axis=1))))) if g_cal.shape[1] >= 2 else 5.0
+    rate_ref = max(1.0, float(np.median(np.abs(np.diff(g_cal, axis=1))))) if g_cal.shape[1] >= 2 else 5.0
     sig_cal = WindowForecaster._window_volatility_scale(X_cal, rate_ref, gamma_rate)
     scores = np.abs(y_cal - cal_pred) / sig_cal
     n = len(y_cal)

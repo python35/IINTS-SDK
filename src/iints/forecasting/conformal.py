@@ -155,7 +155,7 @@ class CausalConformalCalibrator:
             raise ValueError("CausalConformalCalibrator.fit requires matching non-empty X_cal, y_cal, pred_cal.")
 
         g = x_arr[:, :, 0] if x_arr.ndim == 3 else x_arr
-        self.rate_ref = float(max(1.0, np.median(np.abs(np.diff(g, axis=1))))) if g.shape[1] >= 2 else 5.0
+        self.rate_ref = max(1.0, float(np.median(np.abs(np.diff(g, axis=1))))) if g.shape[1] >= 2 else 5.0
         g_last, sigma = self._scale(x_arr)
 
         if self.method == "symmetric_rate":

@@ -1,56 +1,55 @@
 # Installation
 
-IINTS-AF supports Python 3.10 through 3.14 on Windows, macOS, and Linux. Use a virtual environment so the SDK and its dependencies remain isolated from the system Python.
+IINTS-AF (`v1.5.40`) supports **Python 3.10 through 3.14** on Windows, macOS, and Linux. Always install inside a virtual environment so research dependencies stay isolated from system Python.
 
-Check [System Requirements](SYSTEM_REQUIREMENTS.md) before selecting a research, local-AI, desktop, or large-study profile. Omarchy users should follow the dedicated [Omarchy Linux installation](OMARCHY_INSTALL.md), which uses Omarchy package tools and Mise.
+Looking for the graphical desktop studio instead of the CLI? Go directly to [Install Desktop App (Beta 0.2.17)](APP_INSTALL.md) — it manages its own private Python engine automatically.
 
-## Choose An Install
+## Choose an Install Profile
 
-| Need | Install | Recommended for |
+| Need | Package profile | Recommended for |
 | --- | --- | --- |
-| Simulation, reports, and MDMP | `iints-sdk-python35[full,mdmp]` | most users |
-| AI model training and interactive research plots | add `[research]` | research workstations and Jetson |
-| Serial hardware interfaces | add `[edge]` | Raspberry Pi, Pico, UNO Q, FPGA bridges |
-| Python/PySide desktop development | add `[desktop]` | desktop contributors |
-| Complete desktop/research workbench | `[desktop-all]` | app users who want every supported Python-side engine |
-| Latest source code | editable Git clone | contributors only |
+| Simulation, reports &amp; MDMP data contracts | `iints-sdk-python35[full,mdmp]` | Most CLI &amp; Python users |
+| Forecasting training, ONNX, Parquet &amp; Plotly | `iints-sdk-python35[full,mdmp,research]` | ML workstations &amp; NVIDIA Jetson |
+| Desktop Workbench private Python engine | `iints-sdk-python35[tauri-engine]` | Native Tauri app (`0.2.17`) backend |
+| Serial &amp; embedded bench hardware | `iints-sdk-python35[edge,mdmp]` | Raspberry Pi, Pico, UNO Q, FPGA |
+| SDK development &amp; test suite | `pip install -e ".[dev,full,mdmp]"` | Contributors working from source |
 
-The packaged desktop application has its own installer. See [Install The Desktop App](APP_INSTALL.md).
+Check [System Requirements](SYSTEM_REQUIREMENTS.md) before enabling GPU training or local LLMs.
 
 ## Standard Installation
 
-### macOS And Linux
+=== "macOS / Linux"
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install "iints-sdk-python35[full,mdmp]"
-```
+    ```bash
+    python3 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install --upgrade pip
+    python -m pip install "iints-sdk-python35[full,mdmp]"
+    ```
 
-### Omarchy Linux
+=== "Windows PowerShell"
 
-Use the supported Omarchy installer rather than modifying its system Python:
+    ```powershell
+    py -m venv .venv
+    .venv\Scripts\Activate.ps1
+    python -m pip install --upgrade pip
+    python -m pip install "iints-sdk-python35[full,mdmp]"
+    ```
 
-```bash
-omarchy update
-curl -fsSLO https://raw.githubusercontent.com/python35/IINTS-SDK/main/tools/install/install_omarchy.sh
-less install_omarchy.sh
-bash install_omarchy.sh --profile standard
-```
+=== "Omarchy Linux"
 
-Use `--profile desktop` for the native workbench and complete Python engine. The [Omarchy guide](OMARCHY_INSTALL.md) documents profiles, integrity verification, updates, and every path changed by the script.
+    Use the dedicated Omarchy installer (uses `omarchy pkg add` and Mise instead of altering system Python):
 
-### Windows PowerShell
+    ```bash
+    omarchy update
+    curl -fsSLO https://raw.githubusercontent.com/python35/IINTS-SDK/main/tools/install/install_omarchy.sh
+    less install_omarchy.sh
+    bash install_omarchy.sh --profile standard
+    ```
 
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install "iints-sdk-python35[full,mdmp]"
-```
+    Use `--profile desktop` to also install the `.AppImage` launcher. See [Omarchy Linux Install](OMARCHY_INSTALL.md).
 
-Verify the installation:
+Verify your installation:
 
 ```bash
 iints --version
@@ -59,15 +58,13 @@ iints doctor --smoke-run
 
 ## Optional Profiles
 
-Install only what the workflow needs.
-
-### Research And Glucose AI
+### Research &amp; Forecasting Stack
 
 ```bash
 python -m pip install "iints-sdk-python35[full,mdmp,research]"
 ```
 
-This adds packages for model training, ONNX work, Parquet/HDF5 data, and interactive Plotly outputs. It does not download private diabetes datasets or pretrained models.
+Adds model-training libraries, ONNX export, Parquet/HDF5 support, and interactive Plotly dashboards. It does not download private datasets or pretrained weights.
 
 ### Edge Hardware
 
@@ -76,21 +73,19 @@ python -m pip install "iints-sdk-python35[edge,mdmp]"
 iints edge doctor
 ```
 
-Continue with the [Hardware Hub](HARDWARE.md) and the guide for the selected device.
+Continue with the [Hardware Hub](HARDWARE.md).
 
-### Local Ollama AI
+### Local Ollama AI (MedGemma 2 / Ministral 3)
 
-The Python install does not install or start Ollama automatically. The desktop app can guide the setup; CLI users should follow [AI Assistant](AI_ASSISTANT.md).
-
-Verify the backend only after Ollama and a model are available:
+Installing the Python package does not install Ollama automatically. Follow [Local AI Assistant & MedGemma 2](AI_ASSISTANT.md), then verify with:
 
 ```bash
 iints ai local-check
 ```
 
-## Install From Source
+## Install From Source (Contributors)
 
-Use this route only when changing the SDK itself.
+Use an editable install only when modifying the SDK itself, always from the repository root (the folder containing `pyproject.toml`):
 
 ```bash
 git clone https://github.com/python35/IINTS-SDK.git
@@ -101,29 +96,15 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev,full,mdmp]"
 ```
 
-Run the quick contributor checks:
+Run quick verification:
 
 ```bash
 tools/dev/sdk_check.sh quick
 ```
 
-Important folder rule:
+### Building the Tauri Desktop App From Source
 
-- run repository scripts from the repository root
-- run scaffolded project commands from that project directory
-- do not run `pip install -e .` from your home folder or another directory without `pyproject.toml`
-
-## Tauri Desktop Development
-
-The native Tauri shell requires Node.js and Rust/Cargo in addition to Python.
-
-On macOS with Homebrew:
-
-```bash
-brew install node rust
-```
-
-Then:
+Requires **Node.js** and **Rust / Cargo** alongside Python:
 
 ```bash
 cd apps/iints-tauri
@@ -132,63 +113,20 @@ npm run check
 cargo check --manifest-path src-tauri/Cargo.toml
 ```
 
-See [Tauri Desktop Shell](TAURI_DESKTOP.md) for architecture, permissions, and packaging.
+See [Tauri Desktop Engineering](TAURI_DESKTOP.md) for architecture and packaging.
 
-## Update An Existing Install
+## Update or Remove
 
-```bash
-iints update --dry-run
-iints update
-iints doctor --smoke-run
-```
+- **Update:** Run `iints update --dry-run`, then `iints update` and `iints doctor --smoke-run`. See [Updating The SDK](UPDATING.md).
+- **Remove cleanly:** Preview first with `iints delete --dry-run` before confirming. Archive any irreplaceable study outputs separately.
 
-The desktop app exposes the same update flow. Read [Update The SDK](UPDATING.md) before changing an installation used for a reproducible study.
+## Common Installation Issues
 
-## Remove The SDK
+| Problem | Fix |
+| --- | --- |
+| `iints: command not found` | Activate `.venv` first, then run `python -m pip show iints-sdk-python35`. |
+| Unsupported Python version | Check `python --version`; recreate `.venv` with Python `3.10`–`3.14`. |
+| `pip install -e .` says "not a Python project" | Run `cd` into the cloned `IINTS-SDK` root folder containing `pyproject.toml`. |
+| Missing optional extra | Install the required extra in the active venv, e.g. `pip install "iints-sdk-python35[research]"`. |
 
-Preview destructive cleanup first:
-
-```bash
-iints delete --dry-run
-```
-
-Only confirm deletion after reviewing every path. Research data and run bundles may be irreplaceable; archive them separately before removing software or local state.
-
-## Common Problems
-
-### `iints: command not found`
-
-Confirm the virtual environment is active and inspect:
-
-```bash
-python -m pip show iints-sdk-python35
-python -m pip --version
-```
-
-Use `python -m iints.cli.cli` only for debugging source imports; normal users should use the installed `iints` command.
-
-### Wrong Python Version
-
-```bash
-python --version
-```
-
-Use Python 3.10 through 3.14. Recreate the virtual environment after changing Python versions.
-
-### Missing Optional Feature
-
-Install the relevant extra in the active environment. For example:
-
-```bash
-python -m pip install --upgrade "iints-sdk-python35[research]"
-```
-
-### Desktop App Does Not Start
-
-Do not install PySide6 separately into a packaged `.app`, `.dmg`, `.exe`, or Linux bundle. Runtime dependencies are included in the artifact. Follow [Desktop App Installation](APP_INSTALL.md) and collect the launch log if it still fails.
-
-## Next
-
-1. Run the [First Run](QUICKSTART.md).
-2. Read [Core Concepts](CORE_CONCEPTS.md).
-3. Use [Troubleshooting](TROUBLESHOOTING.md) for platform-specific failures.
+Next steps: [First Run (5 Minutes)](QUICKSTART.md) · [Core Concepts](CORE_CONCEPTS.md) · [Troubleshooting](TROUBLESHOOTING.md)

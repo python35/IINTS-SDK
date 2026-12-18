@@ -3,6 +3,12 @@
 Use this page to browse previous release notes.
 
 ## Recent
+- [v1.5.40](v1.5.40.md) · [Workbench beta 0.2.17](tauri-beta-v0.2.17.md) — RustSec `serde_json` security patch, strict MkDocs documentation, fresh `mypy`/`pandas-stubs` hardening, and optional-extra CI guards
+- [v1.5.39](v1.5.39.md) · [Workbench beta 0.2.16](tauri-beta-v0.2.16.md) — causally hardened & monotone `Symbolic 11p/61p/133p` + `A_niveau_CGM`, 2-compartment `PhysioSafePredictiveShieldQ18`, **`118` Lean 4 theorems**, zero-float ANSI C99 / `#![no_std]` Rust MCU firmware, and MedGemma 2 deterministic visual digest
+- [v1.5.38](v1.5.38.md) · [Workbench beta 0.2.15](tauri-beta-v0.2.15.md) — security-fixed Pillow 13 and Python 3.11+ desktop engine reporting
+- [v1.5.37](v1.5.37.md) — automatic run preparation, Physiology pathway map, and Workbench beta 0.2.14
+- [v1.5.36](v1.5.36.md) — GlucoFM v2 reproduction, Forecasting Lab, and Tauri desktop refinements
+- [v1.5.35](v1.5.35.md) — desktop stability and CI coverage updates
 - [v1.5.34](v1.5.34.md) - reliable version checks, command architecture, and corrected MDMP cryptography
 - [v1.5.33](v1.5.33.md) - scientific consistency, calibration provenance, formula registry v5, and EUCYS dossier
 - [v1.5.32](v1.5.32.md) - patient-model baseline compatibility and interactive AlphaFold workbench
