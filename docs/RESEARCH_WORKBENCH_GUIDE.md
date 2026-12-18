@@ -11,7 +11,7 @@ The workbench navigation starts with **Overview → New experiment → Results &
 </div>
 
 !!! info "About the screenshots"
-    All screenshots in this guide were captured directly from **Research Workbench `0.2.17`** backed by **Python SDK `v1.5.40`** running real deterministic **simulated** protocols (including `NextGen v3 AID + Guard C (Full Day)` and `EUCYS experiment run`). They illustrate software behavior and are not clinical validation evidence. The automatic workflow requires a Python engine advertising `automatic_run_bundle`; update both components if these options are unavailable.
+    All screenshots in this guide were captured directly from **Research Workbench `0.2.17`** backed by **Python SDK `v1.5.40`** running real deterministic **simulated** protocols (including `NextGen v3 AID + Guard C (Full Day)` and `EUCYS experiment run`), with a labelled documentation fixture for the offline Remote Jetson telemetry card. They illustrate software behavior and are not clinical validation evidence. The automatic workflow requires a Python engine advertising `automatic_run_bundle`; update both components if these options are unavailable.
 
 ## What The App Is
 
